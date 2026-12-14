@@ -6,12 +6,6 @@
   // Response headers come from public/_headers, generated from security/headers-policy.ts.
   "name": "petitmaker",
   "compatibility_date": "2026-07-30",
-  "routes": [
-    { "pattern": "petitmaker.cc", "custom_domain": true },
-    { "pattern": "www.petitmaker.cc", "custom_domain": true },
-    { "pattern": "petit-maker.com", "custom_domain": true },
-    { "pattern": "www.petit-maker.com", "custom_domain": true }
-  ],
   "assets": {
     "directory": "./dist",
     "html_handling": "drop-trailing-slash",
