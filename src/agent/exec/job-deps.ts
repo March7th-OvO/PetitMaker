@@ -30,6 +30,7 @@ interface JobWiring {
   model: string;
   capabilities?: LoopDeps['capabilities'];
   thinking?: LoopDeps['thinking'];
+  maxOutputTokens?: number;
   /** The lead's system prompt; a helper's and a district lead's are made from it (`prompts/index.ts`). */
   system: string;
   /** Read at every gate decision, so a tier changed mid-job applies to the next write. */
@@ -62,10 +63,11 @@ function overDistrict(deps: AgentToolDeps): boolean {
 
 /** A job's loop dependencies as `wiring` describes it. */
 export function jobLoopDeps(wiring: JobWiring): LoopDeps {
-  const { toolDeps, adapter, model, capabilities, thinking, system, signal, log } = wiring;
+  const { toolDeps, adapter, model, capabilities, thinking, maxOutputTokens, system, signal, log } = wiring;
   const role = wiring.role ?? 'lead';
+  const cap = maxOutputTokens !== undefined ? { maxOutputTokens } : {};
   const delegate: DelegateOpts = {
-    adapter, model, capabilities, thinking, system,
+    adapter, model, capabilities, thinking, system, ...cap,
     get oversight() { return wiring.oversight(); },
     signal, log,
     ...(wiring.onChildProgress ? { onChildProgress: wiring.onChildProgress } : {}),
@@ -79,7 +81,7 @@ export function jobLoopDeps(wiring: JobWiring): LoopDeps {
     : createExecutor(stoppable, { ...(solo ? {} : { delegate }), ...(role === 'district' ? { district: true } : {}), ...kept });
   const maxTurns = wiring.maxTurns ?? (wiring.outside ? Infinity : role === 'helper' ? SUBAGENT_MAX_TURNS : undefined);
   const loop: LoopDeps = {
-    adapter, model, capabilities, thinking,
+    adapter, model, capabilities, thinking, ...cap,
     system: role === 'helper' ? helperSystemPrompt(system, wiring.skills) : role === 'district' ? districtSystemPrompt(system, wiring.skills) : system,
     tools: wiring.outside?.tools ?? wireSchemas(role === 'helper' ? { subagent: true } : role === 'district' ? { district: true } : undefined)
       .filter((t) => !solo || t.name !== PROTOCOL.delegate)

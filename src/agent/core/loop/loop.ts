@@ -3,7 +3,7 @@
  * turn has transient state. Gates, pending calls, counters, checkpoints and plans survive reloads.
  */
 import type { Adapter, AdapterRequest, ProviderMessage } from '../adapter';
-import { compact, needsCompaction, COMPACTION_RESERVE } from './request/compaction';
+import { compact, needsCompaction, inputBudget } from './request/compaction';
 import { attemptedWrite, consecutiveLengthStops, hasDeliveredOffMap, hasLandedWrite, hasRecentVerification, landedWriteCount, planProgress, sketchedWithoutPlan, turnCount, REVIEW_MIN_TURNS_LEFT, REVIEW_MIN_WRITES } from './job/governor';
 import {
   budgetWarning, capMessage, contextOverflow, deliveryNudge, emptyTurnNudge, lengthStopNudge, lengthStreakOverflow,
@@ -36,6 +36,8 @@ export interface LoopDeps {
   adapter: Adapter; model: string; system: string;
   capabilities?: AdapterRequest['capabilities'];
   thinking?: AdapterRequest['thinking'];
+  /** The reply cap each turn asks for; the adapter's own default where absent. */
+  maxOutputTokens?: number;
   tools: { name: string; description: string; parameters: Record<string, unknown> }[];
   executor: ToolExecutor;
   oversight: Oversight;
@@ -103,8 +105,8 @@ const CUT_THOUGHT_CHARS = 2_000;
 
 /** The messages a job's next request replays, by the one set of options the loop projects with: what a fork of the
  *  job inherits is read here too, so it opens exactly as the job's own next request does. */
-export function requestWindow(log: SessionLog, deps: Pick<LoopDeps, 'contextWindow' | 'maxTurns'>): { messages: ProviderMessage[]; total: number } {
-  const budgetTokens = (deps.contextWindow ?? DEFAULT_CONTEXT_TOKENS) - COMPACTION_RESERVE;
+export function requestWindow(log: SessionLog, deps: Pick<LoopDeps, 'contextWindow' | 'maxTurns' | 'capabilities'>): { messages: ProviderMessage[]; total: number } {
+  const budgetTokens = inputBudget(deps.contextWindow ?? DEFAULT_CONTEXT_TOKENS, deps.capabilities?.maxInput);
   return projectRequest(log, { budgetTokens, estimate: estimateTokens, maxTurns: turnCount(log, deps.maxTurns).allowance });
 }
 
@@ -112,7 +114,8 @@ export function requestWindow(log: SessionLog, deps: Pick<LoopDeps, 'contextWind
 export async function runJob(log: SessionLog, deps: LoopDeps): Promise<JobOutcome | 'paused'> {
   const contextWindow = deps.contextWindow ?? DEFAULT_CONTEXT_TOKENS;
   const estimate = estimateTokens;
-  const budgetTokens = contextWindow - COMPACTION_RESERVE;
+  const maxInput = deps.capabilities?.maxInput;
+  const budgetTokens = inputBudget(contextWindow, maxInput);
   const sleep = deps.sleep ?? realSleep;
   const toolNames = new Set(deps.tools.map((t) => t.name).filter((name) => !deps.withheld?.has(name)));
   const inherited = deps.inherited ?? [];
@@ -145,12 +148,12 @@ export async function runJob(log: SessionLog, deps: LoopDeps): Promise<JobOutcom
     // One projection serves the compaction check and the request, until the log changes under it.
     let window = requestWindow(log, deps);
     let projectedAt = eventsOf(log).length;
-    if (needsCompaction(window.total, contextWindow)) {
+    if (needsCompaction(window.total, contextWindow, maxInput)) {
       const ok = await compact(log, { adapter: deps.adapter, model: deps.model, budgetTokens, signal: deps.signal, estimate });
       if (deps.signal.aborted) return abort();
       window = requestWindow(log, deps);
       projectedAt = eventsOf(log).length;
-      if (!ok && needsCompaction(window.total, contextWindow)) {
+      if (!ok && needsCompaction(window.total, contextWindow, maxInput)) {
         fileIncident(log, deps, { cls: 'overflow', detail: contextOverflow() });
         endJob(log, deps, { outcome: 'incident' });
         return 'incident';
@@ -191,6 +194,7 @@ export async function runJob(log: SessionLog, deps: LoopDeps): Promise<JobOutcom
         messages: inherited.length > 0 ? [...inherited, ...own] : own,
         tools: deps.tools, model: deps.model, sameModel: deps.sameModel,
         capabilities: deps.capabilities, thinking: deps.thinking,
+        ...(deps.maxOutputTokens !== undefined ? { maxOutputTokens: deps.maxOutputTokens } : {}),
       };
     };
 

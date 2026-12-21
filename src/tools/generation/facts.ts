@@ -13,3 +13,5 @@ export { limitTextGraphemes } from './stencil/glyph/text-segments';
 export { LETTER_SAMPLES } from './stencil/plan/letter-samples';
 export {  scopeFallsShort, scopeRequestFor } from './scope';
 export type { StencilFillKind } from './stencil/plan/fill-recipes';
+export { adjustBeadCrop, beadImageFrame, drawBeadCrop, type BeadCropEdge } from './stencil/bead-design';
+export { beadRoadPalette } from './stencil/plan/palette';

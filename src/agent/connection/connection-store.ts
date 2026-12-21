@@ -8,6 +8,9 @@ import { create, type StoreApi, type UseBoundStore } from 'zustand';
 import type { FailedOn, Oversight } from '../core/types';
 import { endpointKey, isRegionSplit, PROVIDER_IDS, QUIRKS, type ProviderId, type ProviderRegion } from '../providers/defaults';
 import { createCredentialStore, type CredentialStore } from '../security/credential-store';
+import type { TokenLimits } from '../security/settings-record';
+import type { CustomModel } from '../providers/custom-models';
+import { setCustomModelTable } from '../providers/model-catalog';
 import { sanitizeEndpointUrl } from '../../platform/remote/endpoint-url';
 import { forgetRosters } from './model-roster';
 
@@ -30,6 +33,9 @@ function newCredentials(): CredentialStore {
         model: state.model,
         oversight: state.oversight,
         effort: state.effort,
+        // Always present, so clearing the last limit replaces the stored ones rather than leaving them.
+        limits: state.limits,
+        customModels: state.customModels,
         customBaseUrl: state.customBaseUrl || undefined,
         ...(Object.keys(state.signedIn).length > 0 ? { signedIn: state.signedIn } : {}),
         ...(Object.keys(state.keyStamp).length > 0 ? { keyStamp: state.keyStamp } : {}),
@@ -48,6 +54,10 @@ export interface AgentConnectionState {
   model: Record<ProviderId, string>;
   oversight: Oversight;
   effort: Record<string, string>;
+  /** User-set token limits, keyed like `effort` by provider, endpoint and model. */
+  limits: Record<string, TokenLimits>;
+  /** The models the user lists for each custom endpoint, by its address. */
+  customModels: Record<string, CustomModel[]>;
   /** The `custom` provider's endpoint, already sanitized. Empty means none configured. */
   customBaseUrl: string;
   customAuth: 'key' | 'none';
@@ -86,7 +96,14 @@ export interface AgentConnectionState {
   setProviderRegion(provider: ProviderId, region: ProviderRegion): void;
   setModel(model: string): void;
   setOversight(oversight: Oversight): void;
-  setEffort(effort: string): void;
+  /** A settings row can edit its own effort without arming that model. */
+  setEffort(effort: string, model?: string): void;
+  /** Sets the armed model's token limits; an absent field reverts to the model's own. */
+  setLimits(limits: TokenLimits): void;
+  /** Replaces the model list of the current custom endpoint with the user's own, an empty one included. */
+  setCustomModels(models: CustomModel[]): void;
+  /** Drops the current custom endpoint's own list, returning it to what the endpoint lists. */
+  restoreCustomModels(): void;
   /** Sanitizes the endpoint and returns the stored value. */
   setCustomBaseUrl(raw: string): string;
   /** Records that the custom endpoint answered a check the page could read. */
@@ -143,6 +160,8 @@ export function providerForSavedKey(raw: string): ProviderId | 'ambiguous' | nul
 export interface ArmedConnection {
   providerId: ProviderId; apiKey: string; model: string; oversight: Oversight;
   customBaseUrl?: string; region?: ProviderRegion; effort?: string;
+  /** The armed model's user-set context, input and output limits, in tokens. */
+  context?: number; maxInput?: number; maxOutput?: number;
   /** The armed provider's key stamp (`AgentConnectionState.keyStamp`); absent reads as 0. */
   keyStamp?: number;
   /** The custom endpoint's answer stamp (`AgentConnectionState.endpointAnswered`), where it is the one armed. */
@@ -180,6 +199,10 @@ export function runnerSettings(state: AgentConnectionState): ArmedConnection {
     oversight: state.oversight,
     effort: state.effort[effortKey(state)],
   };
+  const limits = state.limits[effortKey(state)];
+  if (limits?.context !== undefined) out.context = limits.context;
+  if (limits?.input !== undefined) out.maxInput = limits.input;
+  if (limits?.output !== undefined) out.maxOutput = limits.output;
   const endpoint = endpointKey(providerId, state.customBaseUrl);
   if (endpoint !== undefined) out.customBaseUrl = endpoint;
   if (providerRegion(state, providerId) === 1) out.region = 1;
@@ -209,7 +232,7 @@ function credentialState(): Pick<AgentConnectionState, 'keyed' | 'customAuth' | 
 }
 
 const INITIAL = {
-  provider: 'claude', oversight: 'checkpoint', effort: {}, customBaseUrl: '', customAuth: 'key',
+  provider: 'claude', oversight: 'checkpoint', effort: {}, limits: {}, customModels: {}, customBaseUrl: '', customAuth: 'key',
   regionBaseUrl: undefined, keyed: [], providerPinned: false, signedIn: {}, keyStamp: {}, endpointAnswered: undefined, hydrated: false,
 } as const satisfies Partial<AgentConnectionState>;
 
@@ -238,6 +261,8 @@ export const useAgentConnection: UseBoundStore<StoreApi<AgentConnectionState>> =
             model: { ...emptyModels(), ...stored.model },
             oversight: stored.oversight,
             effort: stored.effort ?? {},
+            limits: stored.limits ?? {},
+            customModels: stored.customModels ?? {},
             customBaseUrl: stored.customBaseUrl ?? '',
             signedIn: stored.signedIn ?? {},
             keyStamp: { ...stored.keyStamp, ...get().keyStamp },
@@ -295,7 +320,41 @@ export const useAgentConnection: UseBoundStore<StoreApi<AgentConnectionState>> =
 
       setModel: (model) => commit({ model: { ...get().model, [get().provider]: model } }),
 
-      setEffort: (effort) => commit({ effort: { ...get().effort, [effortKey(get())]: effort } }),
+      setEffort: (effort, model) => commit({ effort: { ...get().effort, [effortKey(get(), model)]: effort } }),
+      setLimits: (limits) => {
+        const { [effortKey(get())]: _old, ...rest } = get().limits;
+        const kept: TokenLimits = {
+          ...(limits.context !== undefined ? { context: limits.context } : {}),
+          ...(limits.input !== undefined ? { input: limits.input } : {}),
+          ...(limits.output !== undefined ? { output: limits.output } : {}),
+        };
+        commit({ limits: Object.keys(kept).length > 0 ? { ...rest, [effortKey(get())]: kept } : rest });
+      },
+      setCustomModels: (models) => {
+        const endpoint = get().customBaseUrl;
+        if (endpoint === '') return;
+        // An id entered before discovery uses the active model's limits. Once it gets a
+        // custom row, move those overrides with it so a later edit has a single source.
+        const state = get();
+        const limits = { ...state.limits };
+        const rows = models.map((row) => {
+          const key = effortKey(state, row.id);
+          const saved = limits[key];
+          if (state.provider !== 'custom' || !saved) return row;
+          delete limits[key];
+          return {
+            ...(saved.context !== undefined ? { context: saved.context } : {}),
+            ...(saved.input !== undefined ? { maxInput: saved.input } : {}),
+            ...(saved.output !== undefined ? { maxOutput: saved.output } : {}),
+            ...row,
+          };
+        });
+        commit({ limits, customModels: { ...state.customModels, [endpoint]: rows } });
+      },
+      restoreCustomModels: () => {
+        const { [get().customBaseUrl]: _old, ...rest } = get().customModels;
+        commit({ customModels: rest });
+      },
       setOversight: (oversight) => commit({ oversight }),
 
       setCustomBaseUrl: (raw) => {
@@ -308,6 +367,9 @@ export const useAgentConnection: UseBoundStore<StoreApi<AgentConnectionState>> =
     };
   });
 
+// The capability readers see the user's model rows as they change.
+useAgentConnection.subscribe((state) => setCustomModelTable(state.customModels));
+
 /** Restores the page's connection to its state before hydration, with an empty credential store. */
 export function __resetAgentConnection(): void {
   credentials = newCredentials();
@@ -315,6 +377,6 @@ export function __resetAgentConnection(): void {
 }
 
 /** Effort belongs to one provider, endpoint and model selection. */
-export function effortKey(state: AgentConnectionState): string {
-  return `${state.provider}|${state.provider === 'custom' ? state.customBaseUrl : ''}|${state.model[state.provider]}`;
+export function effortKey(state: AgentConnectionState, model = state.model[state.provider]): string {
+  return `${state.provider}|${state.provider === 'custom' ? state.customBaseUrl : ''}|${model}`;
 }

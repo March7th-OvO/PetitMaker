@@ -238,6 +238,9 @@ export interface HelperRecord extends HelperIdentity { events: readonly SessionE
  *  stored with bounds alone says that a region stood and not where its cells were. */
 export interface OrderRegion extends RegionBounds { spans?: readonly number[] }
 
+/** A picture the user attaches to an order: the copy the model reads and the thumbnail the record keeps. */
+export interface OrderPicture { src: string; thumb: string }
+
 /** What a question is about: a call to approve, a plan to approve, or a choice the model put to the
  *  user (`ask`), whose `summary` is the question and whose `quickAnswers` are the answers offered. */
 export type GateScope = 'tool' | 'plan' | 'ask';
@@ -247,12 +250,14 @@ export interface GateOption { cap: string; rect?: { x1: number; y1: number; x2: 
 
 interface Base { seq: number; at: number }
 export type SessionEvent = Base & (
-  // `mapId` binds rollback to the template active when the order was submitted.
+  // `mapId` binds rollback to the template active when the order was submitted. `images` are the
+  // pictures the user attached, as data URLs; they are sent with the order and not stored. `thumbs`
+  // are small copies of them the record keeps, so the history still shows what was attached.
   /** `forkedAt` is on a forked helper's order: the seq, in its lead's log, of the turn it started from. The lead's
    *  conversation up to there is what its requests open with, and is never copied into the helper's own log. */
   /** `outside` is on the order of a job a caller outside the app works: the name that caller gave itself, on one line.
    *  No user typed such an order; its `text` is the harness's own sentence for a later model that replays it. */
-  | { kind: 'order'; text: string; mapContext: string; region?: OrderRegion; mapId?: string; forkedAt?: number; outside?: string }
+  | { kind: 'order'; text: string; mapContext: string; region?: OrderRegion; mapId?: string; forkedAt?: number; outside?: string; images?: string[]; thumbs?: string[] }
   // `rawModel` binds provider-specific raw blocks to the model allowed to receive them again.
   // `local` marks the reply the app wrote to an order its text check refused: no request carries
   // that order or this reply (`core/loop/job/job-reads.ts:unsentSeqs`).

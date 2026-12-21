@@ -22,12 +22,12 @@ import { deriveHold } from '../core/phase/phase-fold';
 import { createSkippableSleeper } from '../core/loop/stream/skippable-sleep';
 import { requestReplySuggestion } from '../core/loop/request/reply-suggestion';
 import { orderRegion } from '../core/order-region';
-import { MAP_LEFT, type JobOutcome, type JobStopCause, type Oversight } from '../core/types';
+import { MAP_LEFT, type JobOutcome, type JobStopCause, type OrderPicture, type Oversight } from '../core/types';
 import { connectionStamp } from '../connection/connection-store';
 import { queueSteer, returnSteers } from '../core/loop/input/steering';
 import { buildAdapter } from '../providers/connect';
 import type { ProviderId, ProviderRegion } from '../providers/defaults';
-import { modelCapabilities } from '../providers/model-catalog';
+import { customModelFor, modelCapabilities } from '../providers/model-catalog';
 import { lightestEffort, offeredThinking, thinkingChoiceKey } from '../providers/reasoning';
 import { redactSecrets } from '../../platform/remote/redact';
 import { composerRoute, submitComposer } from '../core/loop/input/composer-routing';
@@ -53,6 +53,11 @@ export interface RunnerConfig {
   endpointAnswered?: number;
   oversight: Oversight;
   effort?: string;
+  /** User-set token limits for the armed model: the context window the loop budgets against and the
+   *  reply cap each request asks for. Absent means the model's own. */
+  context?: number;
+  maxInput?: number;
+  maxOutput?: number;
   /** The editor's display language, as the system prompt's `{uiLanguage}` fallback: the language to
    *  open in when the user has not typed anything readable yet (a first message, bare coordinates).
    *  Absent reads as English, which is the prompt's own default. Read per job, like everything else
@@ -80,6 +85,8 @@ interface Seat {
   adapter: Adapter;
   model: string;
   capabilities?: LoopDeps['capabilities'];
+  /** The reply cap for this seat's model, when set by the user. */
+  maxOutputTokens?: number;
   thinking?: LoopDeps['thinking'];
   system: string;
   /** The provider connection the job is bound to, where the seat has one. */
@@ -143,8 +150,8 @@ function suggestReply(
 export function createRunner(cfg: RunnerConfig): {
   /** Takes typed text by the phase: an order, a note for the running job, a gate's answer, or a
    *  note that continues the held job. Nothing while the repair policy refuses words
-   *  (`core/view/repair-policy.ts:ordersRefused`). */
-  send(text: string): void;
+   *  (`core/view/repair-policy.ts:ordersRefused`). `images` (data URLs) go with a new order only. */
+  send(text: string, images?: readonly OrderPicture[]): void;
   /**
    * Stops the running job: it is cut at once and held where it stands, no request or edit follows,
    * and the edits made stay. `by` names a cause other than the user. Nothing where no job runs.
@@ -224,13 +231,21 @@ export function createRunner(cfg: RunnerConfig): {
   /** The armed connection's model at the seat, as this launch finds the connection. */
   function modelSeat(): Seat {
     const adapter = buildAdapter(cfg);
-    const capabilities = modelCapabilities(cfg.providerId, cfg.model, cfg.customBaseUrl);
+    const listed = modelCapabilities(cfg.providerId, cfg.model, cfg.customBaseUrl);
+    // Keep the total window separate from a smaller input budget. Empty overrides leave discovery intact.
+    const capabilities = cfg.context === undefined && cfg.maxInput === undefined ? listed : {
+      ...listed,
+      ...(cfg.context !== undefined ? { context: cfg.context } : {}),
+      ...(cfg.maxInput !== undefined ? { maxInput: cfg.maxInput } : {}),
+    };
+    const maxOutput = cfg.maxOutput ?? customModelFor(cfg.providerId, cfg.model, cfg.customBaseUrl)?.maxOutput;
     const thinking = offeredThinking(cfg.providerId, cfg.model, cfg.customBaseUrl).find((choice) => thinkingChoiceKey(choice) === cfg.effort);
     const replyEffort = lightestEffort(capabilities);
     const replyConnection = { model: cfg.model, capabilities, thinking: replyEffort ? { effort: replyEffort } : undefined };
     const promptOpts = cfg.uiLocale !== undefined ? { uiLocale: cfg.uiLocale } : {};
     return {
       adapter, model: cfg.model, capabilities, thinking,
+      ...(maxOutput !== undefined ? { maxOutputTokens: maxOutput } : {}),
       system: buildSystemPrompt(cfg.registry, promptOpts),
       connection: {
         providerId: cfg.providerId,
@@ -282,6 +297,7 @@ export function createRunner(cfg: RunnerConfig): {
     // write of the running job.
     const loopDeps: LoopDeps = Object.assign(jobLoopDeps({
       toolDeps, adapter: seat.adapter, model: seat.model, capabilities: seat.capabilities, thinking: seat.thinking, system: seat.system,
+      ...(seat.maxOutputTokens !== undefined ? { maxOutputTokens: seat.maxOutputTokens } : {}),
       oversight: () => cfg.oversight, signal: controller.signal, log, script: kept.script,
       ...(seat.outside ? { outside: { tools: seat.outside.tools } } : {}),
       onChildProgress: (callId, p) => {
@@ -358,7 +374,7 @@ export function createRunner(cfg: RunnerConfig): {
   }
 
   /** Routes `trimmed` by the phase: an order, a steer, a gate's answer or a note that continues the held job. */
-  function file(trimmed: string): void {
+  function file(trimmed: string, images?: readonly OrderPicture[]): void {
     const log = session.log();
     const phase = derivePhase(log);
     const route = composerRoute(phase);
@@ -382,13 +398,14 @@ export function createRunner(cfg: RunnerConfig): {
       const mapId = toolDeps.getState().template.id;
       const result = submitComposer(log, phase, trimmed, {
         mapContext, ...(region ? { region } : {}), ...(mapId ? { mapId } : {}),
+        ...(images?.length ? { images: images.map((p) => p.src), thumbs: images.map((p) => p.thumb) } : {}),
       });
       if (result.startsJob) launch(toolDeps);
       return;
     }
 
     // Words typed to a job another map has replaced start an order on the open map.
-    if (route === 'resume-note' && settleOffMap(log)) { file(trimmed); return; }
+    if (route === 'resume-note' && settleOffMap(log)) { file(trimmed, images); return; }
 
     const result = submitComposer(log, phase, trimmed, remembers(log) ? undefined : { memoryLost: true });
     if (result.route === 'resume-note') launch(cfg.makeToolDeps());
@@ -397,10 +414,10 @@ export function createRunner(cfg: RunnerConfig): {
   }
 
   const runner: ReturnType<typeof createRunner> = {
-    send(text: string): void {
+    send(text: string, images?: readonly OrderPicture[]): void {
       const trimmed = text.trim();
       if (trimmed === '' || refuses(session.log())) return;
-      file(trimmed);
+      file(trimmed, images);
     },
     stop(by?: JobStopCause): void {
       cancelReply();

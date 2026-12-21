@@ -81,6 +81,7 @@ const ENDS = translateFor('en', 'generate.ends');
 import { regionOf } from '../../../../../state/editing/region';
 import { ScaleProvider } from '../../../../../ui/design/scale';
 import { GenerateShelf } from '../../../../../ui/shell/bars/generate/GenerateShelf';
+import { BeadWindow } from '../../../../../ui/shell/bars/generate/BeadWindow';
 import { ModeBar } from '../../../../../ui/shell/controls/modes/ModeBar';
 import { MazeEndpoints } from '../../../../../ui/chrome/on-map/handles/MazeEndpoints';
 import {
@@ -149,12 +150,13 @@ const island = (seed: number): GenerateConfig => kindConfig({ ...ISLAND, seed })
 const maze = (seed: number, gates: { entrance: MacroCoord | null; exit: MacroCoord | null } | null): GenerateConfig =>
   kindConfig({ kind: 'maze', seed, richness: 100, maxElevation: 3, corridorWidth: 1, gates });
 
-function mount() {
+function mount({ withBeadWindow = false } = {}) {
   useEditorStore.getState().setEditMode({ mode: 'generate' });
   return render(
     <I18nProvider>
       <ScaleProvider value={0.5}>
         <GenerateShelf />
+        {withBeadWindow && <BeadWindow />}
       </ScaleProvider>
     </I18nProvider>,
   );
@@ -626,15 +628,28 @@ describe('a run', () => {
 });
 
 describe('the row of names', () => {
-  it('offers every kind of island and nothing else', async () => {
+  it('offers each generation kind and the bead chart editor', async () => {
     installKit();
     mount();
     await settle();
     expect(screen.getAllByRole('tab').map((el) => el.textContent))
-      .toEqual(['Maze', 'Letter', 'Picture', 'Planet']);
+      .toEqual(['Maze', 'Letter', 'Picture', 'Planet', '拼豆']);
     expect(TABS.map((tab) => tab.id)).toEqual(['maze', 'text', 'image', 'island']);
     expect(screen.queryByLabelText('Seed')).toBeNull();
     expect(screen.queryByRole('radio')).toBeNull();
+  });
+
+  it('opens a new bead plan from its shelf and returns to the bead shelf on close', async () => {
+    installKit();
+    mount({ withBeadWindow: true });
+    await settle();
+    fireEvent.click(screen.getByRole('tab', { name: 'Picture' }));
+    fireEvent.click(screen.getByRole('tab', { name: '拼豆' }));
+    fireEvent.click(screen.getByRole('button', { name: '自定义拼豆' }));
+    const dialog = await screen.findByRole('dialog', { name: '拼豆' });
+    expect(dialog.querySelector('input[type="file"]')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /^Close$/ }));
+    expect(screen.getByRole('tab', { name: '拼豆' }).getAttribute('aria-selected')).toBe('true');
   });
 
   it('offers no Clear, which the menu carries instead', async () => {
@@ -1253,6 +1268,10 @@ describe('what a picture is built from', () => {
     await waitFor(() => expect(barrelGenerateMap).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
       config: expect.objectContaining({ algorithm: 'maze', entranceCount: 8 }),
     })));
+    await screen.findByTestId('shell-gate-entrance-8');
+    fireEvent.click(screen.getByRole('tab', { name: '拼豆' }));
+    expect(screen.queryByTestId('shell-gate-entrance-8')).toBeNull();
+    fireEvent.click(screen.getByRole('tab', { name: 'Maze' }));
     await screen.findByTestId('shell-gate-entrance-8');
     act(() => { useEditorStore.setState({ locale: 'zh' }); });
     expect(screen.getByTestId('shell-gate-entrance').textContent).toBe('入1');

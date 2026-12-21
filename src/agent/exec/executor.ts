@@ -135,6 +135,7 @@ async function delegateTask(
     adapter: delegate.adapter,
     model: delegate.model,
     capabilities: delegate.capabilities, thinking: delegate.thinking,
+    ...(delegate.maxOutputTokens !== undefined ? { maxOutputTokens: delegate.maxOutputTokens } : {}),
     // A fork's request opens as its lead's does, prompt and tool list included, so the provider's cached prefix serves it.
     ...(inherited && delegate.tools ? {
       system: delegate.system, tools: delegate.tools(), inherited,

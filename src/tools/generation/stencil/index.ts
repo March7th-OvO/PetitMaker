@@ -19,3 +19,9 @@ export { planInputsFor, regionAllow, stencilBoxFor, type PlanKnobs } from './pla
 export { paletteItems } from './plan/palette';
 export { stencilFrame } from './stencil-turn';
 export { LETTER_SAMPLES } from './plan/letter-samples';
+export { buildBeadDesign, centeredBeadOrigin, type BeadBackground, type BeadFit } from './bead-design';
+export { beadRoadPalette, type ColorEntry } from './plan/palette';
+export { layMatchedStencilObjects } from './lay/lay-color';
+export { COMPACT_IMAGE_LIMIT } from './stencil';
+export type { SourceRect } from './picture/crop';
+export type { SourcePixels } from './picture/sample';

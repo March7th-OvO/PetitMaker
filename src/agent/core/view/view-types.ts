@@ -95,6 +95,8 @@ export interface JobView {
   region?: OrderRegion;
   /** On a job a caller outside the app worked: the name that caller gave itself. No user typed its order. */
   outside?: string;
+  /** Thumbnails of the pictures attached to the order. */
+  pictures?: readonly string[];
   plan?: { stages: PlanStage[]; currentIndex: number; doneCount: number; revision: number };
   /** Every ask this job made, in the order it made them, each carrying its verdict once answered. */
   asks: AskRecord[];

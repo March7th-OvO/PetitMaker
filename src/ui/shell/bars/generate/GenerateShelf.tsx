@@ -4,7 +4,7 @@
  * replays its recorded run through the live executor as one undo step.
  */
 import { tourTargetAttr } from '../../../chrome/tour/steps';
-import { useCallback, useEffect, useLayoutEffect, useRef, type CSSProperties } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { motion } from 'framer-motion';
 import { setCursorBusy } from '../../../../view/interaction/cursor-controller';
 import { useT } from '../../../../i18n/context';
@@ -40,6 +40,8 @@ import { useGenerateBatch } from './use-generate-batch';
 import { useGenerateRecipe } from './use-generate-recipe';
 import { useMazeEnds } from './use-maze-ends';
 import { useStencilReview } from './use-stencil-review';
+import { BeadPlansShelf } from './BeadPlansShelf';
+import { beadCopy } from '../../../../i18n/terms/bead-art';
 
 /** The room the settings strip's controls draw past its box (hover growth, a shortcut badge). Wide,
  *  the rail's clearance replaces its right margin, so the bleed still reaches past it. */
@@ -65,6 +67,7 @@ export function GenerateShelf({ initialKind }: { initialKind?: GenerateKind } = 
 function GenerateShelfBody({ initialKind }: { initialKind?: GenerateKind }) {
   const { px } = usePx();
   const t = useT();
+  const [showBeads, setShowBeads] = useState(false);
   const gridState = useEditorStore((s) => s.gridState);
   const region = useEditorStore((s) => regionOf(s, 'generator'));
   /** `[]` is "no region painted", the whole planet, which a run takes as null. */
@@ -76,13 +79,14 @@ function GenerateShelfBody({ initialKind }: { initialKind?: GenerateKind }) {
   const { kind, stencil, fillItem } = recipe;
   const traits = GENERATE_KIND[kind];
   const { input } = traits;
-  const maze = useMazeEnds(traits.gates, gridState, scope, recipe.corridorWidth);
+  // The bead tab keeps the maze recipe in memory while its map handles are hidden.
+  const maze = useMazeEnds(traits.gates && !showBeads, gridState, scope, recipe.corridorWidth);
   const ownReview = useStencilReview(input === 'text', recipe.ownText, recipe.customDraft !== null);
   const ownAllowed = input !== 'text' || ownReview.allowed;
   const previews = useGenerateBatch({ recipe: recipe.store, ends: maze.session, ownAllowed });
   const { appliedIndex } = previews;
   useLayoutEffect(() => { forgetOwn.current = previews.ownChanged; });
-  const busy = previews.previewing || previews.customPending || previews.landingIndex !== null;
+  const busy = previews.landingIndex !== null || (!showBeads && (previews.previewing || previews.customPending));
   // The map is unusable while the bar drives the generator, on the pointer as well as here.
   useEffect(() => { setCursorBusy(busy); return () => setCursorBusy(false); }, [busy]);
 
@@ -111,7 +115,8 @@ function GenerateShelfBody({ initialKind }: { initialKind?: GenerateKind }) {
   const stripFade = useScrollRow(stripRef, { zoom, bleed: STRIP_BLEED, pointerEvents: 'auto' });
   // The card row draws no scrollbar, so its fade is the one sign of more to see.
   const cardsFade = useScrollRow(cardsRef, { zoom, pointerEvents: 'auto' });
-  const swap = useSwapReel(kind);
+  const shownKind = showBeads ? 'beads' : kind;
+  const swap = useSwapReel(shownKind);
 
   // Upright, the spacing scale's rows and padding come out of the cards, so the panel stands no
   // deeper than the shelf's own measure from its names.
@@ -163,21 +168,26 @@ function GenerateShelfBody({ initialKind }: { initialKind?: GenerateKind }) {
             >
               {/* The heading is the row of kinds alone, on the map above the band. */}
               <div {...content.tabs} {...tourTargetAttr('generate-kinds')} style={{ ...TAB_ROW, position: 'relative', marginLeft: upright ? 0 : namesIndent(bar), marginRight: layout ? clearance : 0, transition: adapt(['margin-right']) }}>
-                <ShelfTabs
+                <ShelfTabs<GenerateKind | 'beads'>
                   label={t('menu.generate')}
-                  tabs={TABS.map((entry) => ({ id: entry.id, label: t(entry.labelKey), helpTarget: GENERATE_KIND[entry.id].helpPage }))}
-                  active={kind}
-                  onSelect={recipe.setKind}
+                  tabs={[...TABS.map((entry) => ({ id: entry.id, label: t(entry.labelKey), helpTarget: GENERATE_KIND[entry.id].helpPage })),
+                    { id: 'beads', label: beadCopy.title }]}
+                  active={shownKind}
+                  onSelect={(selected) => {
+                    setShowBeads(selected === 'beads');
+                    if (selected !== 'beads') recipe.setKind(selected);
+                  }}
                 />
               </div>
               {/* A change of kind swaps the whole declared-height block under the names, on the object shelf's category swap. */}
               <div {...content.start} style={{ display: 'flex', ...swap.clip }}>
                 <motion.div
-                  key={kind}
+                  key={shownKind}
                   data-testid="shell-gen-body"
                   {...swap.reel}
                   style={{ display: 'flex', flexDirection: 'column', alignItems: 'stretch', width: '100%', height: bodyH, gap: innerGap }}
                 >
+                  {showBeads ? <BeadPlansShelf cardH={cardH} cardW={cardW} clearance={layout ? clearance : 0} /> : <>
                   <div style={{ display: 'flex', alignItems: 'stretch', height: cardH, minWidth: 0, marginRight: layout ? clearance : 0, transition: adapt(['margin-right']) }}>
                     <GenerateCards
                       ref={cardsRef}
@@ -229,6 +239,7 @@ function GenerateShelfBody({ initialKind }: { initialKind?: GenerateKind }) {
                       transition: adapt(['margin-right']),
                     }}
                   />
+                  </>}
                 </motion.div>
               </div>
             </div>

@@ -102,7 +102,7 @@ const elevationOf = (layer: CommandValue | undefined): number => Number(layer) -
 const layerList = (elevations: readonly number[]): string => [...elevations].sort((a, b) => a - b).map(layerNumber).join(', ');
 
 /** Windows that stand only inside another window's flow or a visit's start, so none is opened on its own. */
-const FLOW_WINDOWS: ReadonlySet<ModalId> = new Set<ModalId>(['landmarkRepair', 'planetImport', 'startChoice']);
+const FLOW_WINDOWS: ReadonlySet<ModalId> = new Set<ModalId>(['landmarkRepair', 'planetImport', 'startChoice', 'modelChooser', 'beadArt']);
 const OPENABLE_WINDOWS: readonly ModalId[] = MODAL_IDS.filter((id) => !FLOW_WINDOWS.has(id));
 /** The windows whose close does more than put the window away, each with the body its close button runs. */
 const OWN_CLOSE: Readonly<Partial<Record<ModalId, () => void>>> = { whatsNew: closeWhatsNew };

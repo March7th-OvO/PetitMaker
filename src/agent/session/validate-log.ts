@@ -65,6 +65,7 @@ const part: Check = (v) => {
 const EVENT_FIELDS: Record<SessionEvent['kind'], Fields> = {
   order: {
     text: string, mapContext: string, mapId: optional(string), forkedAt: optional(index), outside: optional(string),
+    images: optional(list(string)), thumbs: optional(list(string)),
     region: optional((v) => rect(v) && record(v) && index(v.count) && optional(list(index))(v.spans)),
   },
   assistant: {

@@ -1,7 +1,7 @@
 /** Catalog colors keep image matching identical in the browser and generation workers. */
 import type { CatalogEntry } from '../../../../config/catalog/catalog-entry';
 import { hexStringToNumber } from '../../../../core/base/color';
-import { getAllItems, itemRole } from '../../../../state/catalog/catalog';
+import { getAllItems, getPavingMaterials, itemRole } from '../../../../state/catalog/catalog';
 import { tilesAShape } from '../stencil';
 import { generatorPlaces, isCoating, isSurfacePrint, isYoungPlant } from '../../../../core/model/catalog/traits';
 
@@ -31,8 +31,17 @@ function itemColor(item: CatalogEntry): number | null {
 
 /** Items lacking both a surface color and an icon color cannot participate in color matching. */
 export function declaredColorPalette(material: ObjectPaletteKind): ColorEntry[] {
+  return colorsOf(paletteItems(material));
+}
+
+/** Bead charts use paving materials so their cells do not inherit farmland's crop rules. */
+export function beadRoadPalette(): ColorEntry[] {
+  return colorsOf(getPavingMaterials().filter((item) => item.width === 1 && item.height === 1 && item.maxCount === undefined));
+}
+
+function colorsOf(items: readonly CatalogEntry[]): ColorEntry[] {
   const out: ColorEntry[] = [];
-  for (const item of paletteItems(material)) {
+  for (const item of items) {
     const rgb = itemColor(item);
     if (rgb === null) continue;
     out.push({ catalogId: item.id, rgb });

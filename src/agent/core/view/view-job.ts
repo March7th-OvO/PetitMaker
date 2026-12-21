@@ -19,6 +19,8 @@ type ToolResultEvent = Extract<SessionEvent, { kind: 'toolResult' }>;
 /** Mutable accumulator for one order-to-settlement span during the log fold. */
 export interface JobBuilder {
   orderSeq: number; orderText: string; orderAt: number; region?: OrderRegion; mapId?: string; outside?: string;
+  /** Thumbnails of the pictures attached to the order. */
+  pictures?: readonly string[];
   plan?: JobView['plan'];
   callOrder: string[];
   names: Map<string, string>;
@@ -289,6 +291,7 @@ export function settle(
   if (job.refusals.length > 0) view.refusals = job.refusals;
   if (job.mapId !== undefined) view.mapId = job.mapId;
   if (job.outside !== undefined) view.outside = job.outside;
+  if (job.pictures) view.pictures = job.pictures;
   const top = Math.min(end?.undoIndex ?? Infinity, job.rewoundTo ?? Infinity);
   if (top !== Infinity) view.endUndoIndex = top;
   if (end?.stoppedBy) view.stoppedBy = end.stoppedBy;

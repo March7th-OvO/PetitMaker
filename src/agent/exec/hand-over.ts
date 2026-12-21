@@ -27,6 +27,8 @@ export interface DelegateOpts {
   model: string;
   capabilities?: LoopDeps['capabilities'];
   thinking?: LoopDeps['thinking'];
+  /** The reply cap inherited from the lead's connection. */
+  maxOutputTokens?: number;
   system: string;
   oversight: Oversight;
   signal: AbortSignal;
@@ -223,7 +225,9 @@ export function inheritedBy(delegate: DelegateOpts, callId: string): { messages:
   const turn = delegate.tools && briefTurn(delegate.log, callId);
   if (!turn) return undefined;
   // The loop's own measure of the replay: what the provider counted where it said, an estimate elsewhere.
-  const { messages, total } = requestWindow(delegate.log, { contextWindow: delegate.capabilities?.context, maxTurns: delegate.maxTurns });
+  const { messages, total } = requestWindow(delegate.log, {
+    contextWindow: delegate.capabilities?.context, maxTurns: delegate.maxTurns, capabilities: delegate.capabilities,
+  });
   if (total > (delegate.capabilities?.context ?? DEFAULT_CONTEXT_TOKENS) * FORK_CONTEXT_SHARE) return undefined;
   const last = messages[messages.length - 1];
   if (last?.role !== 'tool' || !last.results.some((r) => r.callId === callId)) return undefined;
