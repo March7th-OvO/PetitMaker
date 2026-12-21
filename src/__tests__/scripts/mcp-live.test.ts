@@ -6,15 +6,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { request } from 'node:http';
 
-import { listenLive, SITE_ORIGINS } from '../../../scripts/mcp/live.mts';
+import { listenLive } from '../../../scripts/mcp/live.mts';
+import { MCP_SITE_ORIGIN } from '../../../scripts/mcp/site.mts';
 import { STATELESS_VERSION } from '../../../scripts/mcp/server-core.mts';
 import { CONNECT_TOOL, LIVE_PATHS, LIVE_WIRE, PAGE_AWAY_MS, POLL_HOLD_MS, pairingCode, pairingLink, readPairingCode, readPairingFragment, secretFrom, type LiveResult } from '../../agent/exec/live-wire';
 import type { PageOffer } from '../../agent/exec/tool-host';
-import { DEPLOY_TARGETS } from '../../platform/build/deploy-targets';
 import { PROGRAM_BYTES, PROGRAM_PORT, liveProgram, postAs, replyJson, scriptedPage, type LiveSession, type ProgramReply } from '../_support/agent/live-program';
 import { spec } from '../_support/spec';
 
-const SITE = SITE_ORIGINS[0]!;
+const SITE = MCP_SITE_ORIGIN;
 const BYTES = PROGRAM_BYTES;
 const PORT = PROGRAM_PORT;
 
@@ -52,7 +52,7 @@ describe('the live mode of the MCP program', () => {
     const { session } = await program();
     const pair = { wire: LIVE_WIRE, nonce: 'ab'.repeat(16) };
     expect((await post(session, LIVE_PATHS.pair, pair)).status).toBe(200);
-    for (const origin of ['https://petitmaker.example', 'http://localhost:5173', 'null', null]) {
+    for (const origin of ['https://petitmaker.cc', 'https://www.loomix.moe', 'http://localhost:5173', 'null', null]) {
       const refused = await post(session, LIVE_PATHS.pair, pair, origin);
       expect([refused.status, refused.headers['Access-Control-Allow-Origin'], refused.body], String(origin)).toEqual([403, undefined, '']);
     }
@@ -91,7 +91,7 @@ describe('the live mode of the MCP program', () => {
     const how = await called(CONNECT_TOOL);
     expect(how).toMatchObject({ isError: false, text: expect.stringContaining(session.code()) });
     const links = how.text.split('\n').map((line) => line.trim()).filter((line) => line.startsWith('https://'));
-    expect(links, 'one pairing link for each of the product\'s sites').toEqual(Object.values(DEPLOY_TARGETS).map((target) => pairingLink(target.canonicalOrigin, session.code())));
+    expect(links, 'the pairing link opens the fork').toEqual([pairingLink(SITE, session.code())]);
     expect(links.map((link) => readPairingFragment(link.slice(link.indexOf('#')))), 'each read by the page as the code').toEqual(links.map(() => session.code()));
 
     // A host that goes straight to a map tool is told what the connect tool says, as a result it can act on.

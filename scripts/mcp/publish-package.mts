@@ -45,7 +45,7 @@ import { dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { gunzipSync } from 'node:zlib';
-import { CONNECT_TOOL, PROGRAM_PACKAGE } from '../../src/agent/exec/live-wire.ts';
+import { CONNECT_TOOL, PROGRAM_BIN, PROGRAM_PACKAGE } from '../../src/agent/exec/live-wire.ts';
 import {
   PROGRAM_FILE, bundleProblems, digestProblem, laterVersion, packedFiles, programProblem, publicationProblems, publishedAlready, registryAnswer,
   registryUnreached, uploadFailure, type PackedFile,
@@ -66,7 +66,7 @@ const EXIT = { done: 0, refused: 1, notPublished: 2, notJudged: 75 } as const;
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const [mode, ...argv] = process.argv.slice(2);
-let dryRun = false, askRegistry = true, built = join(root, 'dist-mcp', PROGRAM_PACKAGE), out: string | undefined, waitSeconds = LISTING_WAIT_S;
+let dryRun = false, askRegistry = true, built = join(root, 'dist-mcp', PROGRAM_BIN), out: string | undefined, waitSeconds = LISTING_WAIT_S;
 const usage = (): never => {
   console.error('usage: node scripts/mcp/publish-package.mts pack --out <folder> [--dir <built folder>]\n'
     + '       node scripts/mcp/publish-package.mts publish [--dry-run] [--no-registry]\n'
@@ -261,7 +261,7 @@ if (mode === 'publish') {
   }
 
   // The tarball itself, so what is published is the build's file byte for byte, under the tag stated.
-  const upload = npm(['publish', path, '--tag', RELEASE_TAG, ...(dryRun ? ['--dry-run'] : [])], emptyFolder());
+  const upload = npm(['publish', path, '--access', 'public', '--tag', RELEASE_TAG, ...(dryRun ? ['--dry-run'] : [])], emptyFolder());
   process.stdout.write(upload.stdout);
   process.stderr.write(upload.stderr);
   if (upload.status !== 0) {

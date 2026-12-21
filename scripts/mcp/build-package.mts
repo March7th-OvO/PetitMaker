@@ -1,11 +1,11 @@
 /**
- * Builds the npm package `petitmaker-mcp`, the local MCP program's live mode as one file an agent
+ * Builds the fork's npm package, the local MCP program's live mode as one file an agent
  * host starts with `npx`, into a folder `npm pack` and `npm publish` accept:
  *
  *   node scripts/mcp/build-package.mts [--out <folder>]
  *
- * The folder (`dist-mcp/petitmaker-mcp/` unless `--out` names another; emptied first) holds the
- * bundled program `petitmaker-mcp.mjs`, a `package.json` with no dependencies whose version is the
+ * The folder (`dist-mcp/petitmaker-fork-mcp/` by default) holds the
+ * bundled program `petitmaker-fork-mcp.mjs`, a `package.json` with no dependencies whose version is the
  * app's computed version, a README for a player and the licence. The program is the entry
  * `package-entry.mts` with everything it imports, which is the protocol, the live session and
  * the loop: none of the editor's engine and no catalogue table, and the bundle is left readable.
@@ -23,8 +23,8 @@ import { fileURLToPath } from 'node:url';
 import { build } from 'vite';
 import { PROGRAM_FILE, PROGRAM_FIRST_LINE, PROGRAM_NODE_FLOOR } from './publish-package-core.mts';
 import { openSource } from './source.mts';
-import { HOST_CONFIG, PROGRAM_PACKAGE } from '../../src/agent/exec/live-wire.ts';
-import { DEPLOY_TARGETS } from '../../src/platform/build/deploy-targets.ts';
+import { MCP_REPOSITORY_URL, MCP_SITE_ORIGIN } from './site.mts';
+import { HOST_CONFIG, PROGRAM_BIN, PROGRAM_PACKAGE } from '../../src/agent/exec/live-wire.ts';
 
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
@@ -34,10 +34,9 @@ if (argv.length > 0 && (named === undefined || argv.length !== 2)) {
   console.error('usage: node scripts/mcp/build-package.mts [--out <folder>]');
   process.exit(2);
 }
-const out = named ? resolve(named) : join(root, 'dist-mcp', PROGRAM_PACKAGE);
+const out = named ? resolve(named) : join(root, 'dist-mcp', PROGRAM_BIN);
 
 const read = (path: string): string => readFileSync(join(root, path), 'utf8');
-const app = JSON.parse(read('package.json')) as { version: string; homepage: string; repository: { type: string; url: string } };
 // Where the packages are not installed, the import of vite above has failed already.
 const source = (await openSource(root))!;
 const { version, info } = source;
@@ -49,9 +48,6 @@ await source.close();
 const license = /^## Abbreviation\s+(\S+)/m.exec(read('LICENSE'))?.[1];
 if (!license) throw new Error('LICENSE names no abbreviation to state as the package\'s licence');
 
-const sites = Object.values(DEPLOY_TARGETS).map((target) => target.canonicalOrigin);
-const repository = app.repository.url.replace(/\.git$/, '');
-
 await build({
   root,
   configFile: false,
@@ -60,7 +56,7 @@ await build({
   publicDir: false,
   define: {
     __APP_VERSION__: JSON.stringify(version), __BUILD_NUMBER__: JSON.stringify(info.buildNumber), __BUILD_SHA__: JSON.stringify(info.sha),
-    __PETIT_REPOSITORY__: JSON.stringify(repository), __PETIT_PAGE_OFFER__: JSON.stringify(offer),
+    __PETIT_REPOSITORY__: JSON.stringify(MCP_REPOSITORY_URL), __PETIT_PAGE_OFFER__: JSON.stringify(offer),
   },
   ssr: { noExternal: true },
   build: {
@@ -91,7 +87,7 @@ An agent that asks for a command instead takes \`npx -y ${PROGRAM_PACKAGE}@lates
 
 ## Connect
 
-1. Open PetitMaker (${sites.join(' or ')}) in a browser on the same computer, with the map you want to work on.
+1. Open the PetitMaker fork (${MCP_SITE_ORIGIN}) in a browser on the same computer, with the map you want to work on.
 2. Ask your agent to connect to PetitMaker. It shows you a link and a pairing code.
 3. Open the link, which fills in the code in the assistant's panel, or choose the action there that connects an external agent and type the code. Then press Connect.
 
@@ -102,12 +98,12 @@ The code is new each time the program starts, and nothing connects until you pre
 - The agent's work shows in PetitMaker's assistant panel as a job. The oversight level you chose there decides which edits wait for your approval, and you can stop the job or take it back whole.
 - Every edit passes the game's building rules, as an edit by PetitMaker's own assistant does.
 - The program holds no map and runs none of the editor. It carries only the list of the tab's tools (their names, descriptions and arguments) and readings (their names), so your agent sees them from the start, and passes your agent's calls to the tab, which does the work on the site's own version.
-- The program listens only on your own computer (127.0.0.1), answers only pages of PetitMaker's own sites, and connects only to a page that holds the pairing code. The code itself is never sent.
+- The program listens on 127.0.0.1 and accepts pairing from ${MCP_SITE_ORIGIN}.
 - Chrome asks whether the site may reach your local network: allow it. Safari does not let a page on a website reach a program on the same computer, so use another browser.
 
 ## Map files without a browser
 
-The same program can also work on map files in a folder, with no browser. That mode runs from the source code: ${repository}
+Map file editing runs from the fork's source code at ${MCP_REPOSITORY_URL}.
 
 ## Licence
 
@@ -121,13 +117,13 @@ writeFileSync(join(out, 'package.json'), `${JSON.stringify({
   version,
   description: 'Connects an MCP agent to the map open in a PetitMaker browser tab.',
   type: 'module',
-  bin: { [PROGRAM_PACKAGE]: PROGRAM_FILE },
+  bin: { [PROGRAM_BIN]: PROGRAM_FILE },
   files: [PROGRAM_FILE],
   engines: { node: `>=${PROGRAM_NODE_FLOOR}` },
   license,
-  homepage: app.homepage,
+  homepage: MCP_SITE_ORIGIN,
   // As npm itself writes a GitHub address, so a publish corrects nothing; npm compares it with the repository that publishes.
-  repository: { type: app.repository.type, url: `git+${repository}.git` },
+  repository: { type: 'git', url: `git+${MCP_REPOSITORY_URL}.git` },
   keywords: ['mcp', 'petitmaker', 'petit-planet'],
 }, null, 2)}\n`);
 

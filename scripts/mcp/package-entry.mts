@@ -1,12 +1,12 @@
 /**
- * The program of the npm package `petitmaker-mcp`, which an agent host starts with
- * `npx -y petitmaker-mcp@latest`: the live mode of the local MCP program alone, bundled into one
+ * The program of the fork's npm package, which an agent host starts with
+ * `npx -y @furinafans/petitmaker-fork-mcp@latest`: the live mode of the local MCP program alone, bundled into one
  * file by `build-package.mts`. It holds the protocol, the live session and the loop and nothing
  * of the editor's engine or the catalogue's table: the paired PetitMaker tab works every call. What
  * a page offers is in the bundle as a list, written by the build, so a client sees it before a tab
  * is paired.
  *
- *   petitmaker-mcp [--live] [--dev]
+ *   petitmaker-fork-mcp [--live] [--dev]
  *
  * A start that names no mode is the live mode. `--dev` also answers a page served from this machine,
  * for the app under development. The file mode (`--dir`) runs from the source code and is answered

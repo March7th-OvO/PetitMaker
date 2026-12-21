@@ -10,12 +10,12 @@ import {
   taggedVersion, uploadFailure,
   type PackedFile, type PublicationFacts,
 } from '../../../scripts/mcp/publish-package-core.mts';
-import { CONNECT_TOOL, PROGRAM_PACKAGE } from '../../agent/exec/live-wire';
+import { CONNECT_TOOL, PROGRAM_BIN, PROGRAM_PACKAGE } from '../../agent/exec/live-wire';
 
 const REPOSITORY = 'Stry233/PetitMaker';
 const VERSION = '2.5.700';
 const manifest = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
-  name: PROGRAM_PACKAGE, version: VERSION, type: 'module', bin: { [PROGRAM_PACKAGE]: `${PROGRAM_PACKAGE}.mjs` }, license: 'FSL-1.1-ALv2',
+  name: PROGRAM_PACKAGE, version: VERSION, type: 'module', bin: { [PROGRAM_BIN]: PROGRAM_FILE }, license: 'FSL-1.1-ALv2',
   repository: { type: 'git', url: `git+https://github.com/${REPOSITORY}.git` }, ...over,
 });
 /** A release's own tag run, as the workflow gives it to the script. */

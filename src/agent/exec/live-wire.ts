@@ -74,11 +74,12 @@ export function readPairingCode(typed: string): { port: number; secret: string }
   return port >= UNPRIVILEGED_PORT && port <= 65535 ? { port, secret: text.slice(PORT_CHARS) } : undefined;
 }
 
-/** The npm package that carries the program, by the name an agent host starts it under. */
-export const PROGRAM_PACKAGE = 'petitmaker-mcp';
+/** The executable and bundle filename use the part of the npm package name without its scope. */
+export const PROGRAM_BIN = 'petitmaker-fork-mcp';
+export const PROGRAM_PACKAGE = `@furinafans/${PROGRAM_BIN}`;
 
 /** The name the program's server goes under in an agent host's configuration. */
-const HOST_SERVER = 'petitmaker';
+const HOST_SERVER = PROGRAM_BIN;
 /** How an agent host starts the program. It asks for the latest release at each start, so a restart takes the program
  *  that matches the site. */
 const HOST_START = { command: 'npx', args: ['-y', `${PROGRAM_PACKAGE}@latest`] };

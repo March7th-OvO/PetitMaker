@@ -4,11 +4,11 @@
  * ref the job runs for, and the registry's answers. Each problem is one line a person can act on.
  */
 
-import { PROGRAM_PACKAGE } from '../../src/agent/exec/live-wire.ts';
+import { PROGRAM_BIN, PROGRAM_PACKAGE } from '../../src/agent/exec/live-wire.ts';
 
 /** The package's shape, which its build writes and its publication and tests hold it to. */
 /** The one program of the package, by the name its `bin` gives. */
-export const PROGRAM_FILE = `${PROGRAM_PACKAGE}.mjs`;
+export const PROGRAM_FILE = `${PROGRAM_BIN}.mjs`;
 /** The program's first line, which lets a system run it under Node. */
 export const PROGRAM_FIRST_LINE = '#!/usr/bin/env node';
 /** Every file of the package, as a tarball names it. */
@@ -99,7 +99,7 @@ export function publicationProblems(facts: PublicationFacts): string[] {
   if (strange.length > 0) problems.push(`The built package.json holds what the build never writes: ${strange.join(', ')}.`);
   if (typeof manifest.license !== 'string' || manifest.license === '') problems.push('The built package states no licence.');
   const bin = manifest.bin as Record<string, unknown> | undefined;
-  if (typeof bin?.[PROGRAM_PACKAGE] !== 'string' || !facts.programPresent) problems.push(`The built package has no program under bin.${PROGRAM_PACKAGE}.`);
+  if (bin?.[PROGRAM_BIN] !== PROGRAM_FILE || !facts.programPresent) problems.push(`The built package has no program under bin.${PROGRAM_BIN}.`);
   return problems;
 }
 

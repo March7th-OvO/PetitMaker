@@ -12,7 +12,7 @@
  * The live mode works on the map open in the user's PetitMaker tab (`live.mts`). It listens on
  * 127.0.0.1 alone, on a port the system picks, for that tab, which the user connects with the
  * pairing code this start made; `--dev` also answers a page served from this machine, for the app
- * under development. The npm package `petitmaker-mcp` is this mode alone, bundled, with no clone
+ * under development. The fork's npm package is this mode alone, bundled, with no clone
  * (`build-package.mts`); both run the one loop of `stdio.mts`.
  *
  * Either needs Node as `.node-version` names it and the clone's installed dependencies, and runs the

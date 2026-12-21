@@ -176,10 +176,10 @@ Agent edits use the same rule checks as manual edits. If an operation is invalid
 
 An agent program you already use, such as a desktop assistant or a coding agent that supports MCP servers, can edit the map open in your browser in place of the built-in agent. You enter no API key in PetitMaker: the model and the account stay in your own agent.
 
-Your agent starts a small local program, published on npm as `petitmaker-mcp`, as an MCP server. It needs Node.js 20 or newer and no copy of the source code:
+The Loomix fork uses `@furinafans/petitmaker-fork-mcp` as its local MCP server. Once the package is published, your agent can start it with Node.js 20 or newer:
 
 ```bash
-npx -y petitmaker-mcp@latest
+npx -y @furinafans/petitmaker-fork-mcp@latest
 ```
 
 In the assistant panel, choose **Use an external agent** and copy the prompt offered there into your agent's chat. The prompt asks the agent to add the program if it does not have it yet, connect, and give you a link and a pairing code. Open the link in the same browser or type the code in the panel, then choose **Connect**. The code is new each time the program starts and is not saved, so every connection begins with your own press.

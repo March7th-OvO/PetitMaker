@@ -5,9 +5,9 @@
  *
  * The tab reaches the program, never the reverse (`src/agent/exec/live-wire.ts`): the program
  * listens on 127.0.0.1 alone, on a port the system picks, and answers a request only when it comes
- * from one of the product's own sites. It gives a session only to a page that proves it holds the
- * secret of the pairing code made at this start, after proving the same itself, and nothing but that
- * session's requests reach the agent host's calls. `createLiveSession` is that whole logic with no
+ * from the fork's production site or an explicitly allowed local development page. It gives a
+ * session only to a page that proves it holds the secret of the pairing code, after proving the same
+ * itself. Only that session's requests reach the agent host's calls. `createLiveSession` is that whole logic with no
  * socket in it; `listenLive` puts it on the port.
  */
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
@@ -16,7 +16,7 @@ import type { AddressInfo } from 'node:net';
 import { isRecord } from '../../src/core/base/guards';
 import { GAME_NAME } from '../../src/core/game/profile';
 import { APP_NAME } from '../../src/i18n/terms/brand';
-import { DEPLOY_TARGETS } from '../../src/platform/build/deploy-targets';
+import { MCP_SITE_ORIGIN } from './site.mts';
 import {
   CONNECT_TOOL, LIVE_PATHS, LIVE_WIRE, PAGE_AWAY_MS, POLL_HOLD_MS, SECRET_CHARS, pairingCode, pairingLink, proofText, secretFrom,
   type GoneReply, type LiveAsk, type LiveResult, type OpenReply, type PairReply, type PollReply,
@@ -25,8 +25,6 @@ import type { HostAnswer, HostResource, PageOffer, ToolHost } from '../../src/ag
 import type { HostTool } from '../../src/agent/tools';
 import type { OwnTool, SessionHandle } from './server-core.mts';
 
-/** The sites whose pages the program answers: each deployment's own address and the address its releases are checked at. */
-export const SITE_ORIGINS: readonly string[] = Object.values(DEPLOY_TARGETS).flatMap((target) => [target.canonicalOrigin, target.candidateOrigin]);
 /** A page served from this machine, which is the app under development and admitted only where the program is started for it. */
 const DEV_ORIGIN = /^http:\/\/(localhost|127\.0\.0\.1)(:\d{1,5})?$/;
 /** The program by the names a browser on this machine reaches it under; any other `Host` is a name pointed here from outside. */
@@ -161,7 +159,7 @@ export function createLiveSession(opts: LiveOptions): {
   const changed = (): void => { for (const listener of listeners) listener(); };
 
   const admitted = (origin: string | undefined): origin is string => origin !== undefined
-    && (SITE_ORIGINS.includes(origin) || (opts.dev && DEV_ORIGIN.test(origin)));
+    && (origin === MCP_SITE_ORIGIN || (opts.dev && DEV_ORIGIN.test(origin)));
 
   /** The sessions this start gave and ended, newest last, so a page that still names one is told it ended. */
   const former: string[] = [];
@@ -337,18 +335,16 @@ export function createLiveSession(opts: LiveOptions): {
     return reply(200, origin, { asks, withdrawn: [...session.withdrawn] } satisfies PollReply);
   }
 
-  /** Each of the product's sites by the address that opens it with the code in its pairing step. */
-  const links = (code: string): string[] => Object.values(DEPLOY_TARGETS).map((target) => pairingLink(target.canonicalOrigin, code));
   const howTo = (): string => {
     const code = pairingCode(port, secret);
     return [
-      `No ${APP_NAME} tab is connected to this server yet. Show the user this pairing code and these links, each on its own line, to use on this computer:`,
+      `No ${APP_NAME} tab is connected to this server yet. Show the user this pairing code and link, each on its own line, to use on this computer:`,
       `   Pairing code: ${code}`,
-      ...links(code).map((link) => `   ${link}`),
-      `A link opens ${APP_NAME} with the code already filled in, in the assistant's panel; the user opens whichever site they use, checks that the map there is the one to work on and presses Connect. Nothing connects until they press it.`,
+      `   ${pairingLink(MCP_SITE_ORIGIN, code)}`,
+      `The link opens ${APP_NAME} with the code filled in. The user checks the open map and presses Connect.`,
       ...(opts.dev ? [`This server was started for the app under development too: a page served from this computer takes the code the same way, as ${pairingLink('<its address>', code)}.`] : []),
       `Without a link: the user opens ${APP_NAME} in a browser, chooses the action that connects an external agent in the assistant's panel (on the card that asks for a provider, or the last item of the provider list in the panel's settings) and types the code.`,
-      `The code and the links are for this run of the server only. The other tools in this server's list work on the map in that tab: call them once the user has connected it, with no need to read the list again. ${CONNECT_TOOL} says whether a tab is connected.`,
+      `The code and link are for this run of the server only. The other tools in this server's list work on the map in that tab: call them once the user has connected it, with no need to read the list again. ${CONNECT_TOOL} says whether a tab is connected.`,
     ].join('\n');
   };
 
