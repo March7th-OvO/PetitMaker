@@ -35,6 +35,7 @@ function fixtureCfg(overrides: Partial<LegalConfig> = {}): LegalConfig {
     privacyContactEmail: 'legal@example.org',
     securityContactEmail: 'security@example.org',
     qqFeedbackChannel: 'pd123456789',
+    officialSiteUrl: 'https://petitmaker.example',
     icpNumber: null,
     icpUrl: null,
     psbNumber: null,

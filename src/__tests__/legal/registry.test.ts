@@ -5,7 +5,7 @@ import { DOCS, docBody, docNodes, localizeZhSlug } from '../../legal/registry';
 import { DOC_IDS } from '../../legal/site-paths';
 import type { DocId } from '../../state/slices/shell';
 import type { Inline, MdNode } from '../../legal/markdown';
-import { LEGAL, memberUrl } from '../../legal/config';
+import { LEGAL } from '../../legal/config';
 import { agentProviderDisclosureList, illustrationProviderDisclosureList } from '../../legal/provider-disclosure';
 import { PROVIDER_IDS, PROVIDER_META } from '../../agent/providers/defaults';
 import { DISCLOSED_PROVIDERS } from '../../agent/providers/disclosed';
@@ -109,8 +109,8 @@ const PRIVACY_SECTIONS_ZH = [
 const ABOUT_SECTIONS_EN = ["The Team", "Acknowledgements", "Using and Saving Your Work", "Fan-Project Disclosure", "Operator and Filing Information", "Support the Project"];
 const ABOUT_SECTIONS_ZH = ["团队", "鸣谢", "使用与保存", "同人项目说明", "运营与备案", "支持项目"];
 
-const CONTACT_SECTIONS_EN = ["Questions and Suggestions", "Security Reports", "Asset Permission and IP Complaints", "Content-Check Feedback", "Privacy Requests", "Community Updates"];
-const CONTACT_SECTIONS_ZH = ["使用问题与建议", "安全漏洞", "素材授权与知识产权投诉", "内容检查反馈", "隐私请求", "社区动态"];
+const CONTACT_SECTIONS_EN = ["Questions and Suggestions", "Security Reports", "Asset Permission and IP Complaints", "Content-Check Feedback", "Privacy Requests"];
+const CONTACT_SECTIONS_ZH = ["使用问题与建议", "安全漏洞", "素材授权与知识产权投诉", "内容检查反馈", "隐私请求"];
 
 /** The headings each document must keep, per language; English-only documents list no Chinese. */
 const REQUIRED_HEADINGS: Record<DocId, { en: string[]; zh: string[] }> = {
@@ -621,27 +621,25 @@ describe('about — required substance tokens', () => {
   });
 });
 
-// Contact routes by purpose (GitHub and email, [SECURITY], [IP], the Bilibili spaces) and states the
+// Contact routes by purpose (email, [SECURITY], [IP], the QQ channel) and states the
 // 14-day response aim, in both languages.
 describe('contact — required substance tokens', () => {
   const CONTACT_TOKENS_EN = [
     '[SECURITY]',
     '[IP]',
-    'GitHub',
-    'Bilibili',
     '14',
     'aim to respond',
     LEGAL.privacyContactEmail,
+    LEGAL.officialSiteUrl,
   ];
 
   const CONTACT_TOKENS_ZH = [
     '[SECURITY]',
     '[IP]',
-    'GitHub',
-    '哔哩哔哩',
     '14',
     '目标',
     LEGAL.privacyContactEmail,
+    LEGAL.officialSiteUrl,
   ];
 
   it('carries every en substance token', () => {
@@ -658,14 +656,6 @@ describe('contact — required substance tokens', () => {
     }
   });
 
-  it('links each of the four Bilibili community spaces', () => {
-    for (const lang of ['en', 'zh'] as const) {
-      const body = docBody('contact', lang, LEGAL);
-      for (const member of LEGAL.team) {
-        expect(body, `contact.${lang} missing Bilibili space ${memberUrl(member)}`).toContain(memberUrl(member));
-      }
-    }
-  });
 });
 
 // The disclosure is derived from the provider registry so every reachable provider is represented.

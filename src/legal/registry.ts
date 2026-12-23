@@ -178,6 +178,7 @@ function tokensFor(id: DocId, lang: 'en' | 'zh', cfg: LegalConfig, disclosed: Di
   if (id === 'contact') {
     tokens.qqFeedbackChannel = cfg.qqFeedbackChannel;
     tokens.qqFeedbackChannelUrl = qqChannelPageUrl(cfg.qqFeedbackChannel);
+    tokens.officialSite = cfg.officialSiteUrl;
     tokens.team = teamContactList(lang, cfg.team);
   }
   if (id === 'privacy') {

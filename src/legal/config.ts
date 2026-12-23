@@ -41,6 +41,8 @@ export type LegalConfig = {
   privacyContactEmail: string;
   securityContactEmail: string;
   qqFeedbackChannel: string;
+  /** The upstream project's official site, linked from the contact page. */
+  officialSiteUrl: string;
 
   icpNumber: string | null;
   icpUrl: string | null;
@@ -121,10 +123,11 @@ export const LEGAL: LegalConfig = {
   legacyOrigins: TARGET.legacyOrigins,
   productName: APP_NAME,
 
-  operatorName: { en: 'PetitMaker Team', zh: '谷地工坊团队' },
-  privacyContactEmail: 'petit.maker@outlook.com',
-  securityContactEmail: 'petit.maker@outlook.com',
+  operatorName: { en: '胡小桃测试站', zh: '胡小桃测试站' },
+  privacyContactEmail: 'hutao7758520@gmail.com',
+  securityContactEmail: 'hutao7758520@gmail.com',
   qqFeedbackChannel: 'pd76247629',
+  officialSiteUrl: 'https://petitmaker.cc',
 
   // A filing names the deployment's domain; a package another platform serves is not under it.
   icpNumber: ON_OWN_SITE ? TARGET.icpNumber : null,

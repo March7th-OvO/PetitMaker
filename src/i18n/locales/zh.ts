@@ -378,7 +378,7 @@ export const zh = {
   'about.copy_build': '复制版本信息',
   'about.feedback_title': "用户反馈",
   'about.github_issues': "GitHub 问题反馈",
-  'about.qq_channel_name': "谷地工坊｜星布谷地星球建设",
+  'about.qq_channel_name': "PetitMaker官方频道",
   'about.qq_channel_number': "QQ 频道号 {number}",
   'about.email_feedback': "邮件反馈",
   'about.sponsorship_title': '支持项目',

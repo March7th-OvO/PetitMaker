@@ -13,6 +13,8 @@ export function validateLegalConfig(cfg: LegalConfig): string[] {
   validateOrigin(cfg.canonicalOrigin, problems);
   validateRequired('privacyContactEmail', cfg.privacyContactEmail, problems);
   validateRequired('securityContactEmail', cfg.securityContactEmail, problems);
+  validateRequired('qqFeedbackChannel', cfg.qqFeedbackChannel, problems);
+  validateRequired('officialSiteUrl', cfg.officialSiteUrl, problems);
   validateRequired('effectiveDates.privacy', cfg.effectiveDates.privacy, problems);
   validateRequired('effectiveDates.terms', cfg.effectiveDates.terms, problems);
   validatePolicyVersion('privacy', cfg.policyVersions.privacy, problems);

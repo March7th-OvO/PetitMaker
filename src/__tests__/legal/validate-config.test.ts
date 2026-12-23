@@ -14,6 +14,7 @@ function resolvedConfig(overrides: Partial<LegalConfig> = {}): LegalConfig {
     privacyContactEmail: 'legal@petitmaker.app',
     securityContactEmail: 'security@petitmaker.app',
     qqFeedbackChannel: 'pd123456789',
+    officialSiteUrl: 'https://official.example',
     icpNumber: null,
     icpUrl: null,
     psbNumber: null,
