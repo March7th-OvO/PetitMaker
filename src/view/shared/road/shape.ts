@@ -14,9 +14,7 @@
  * sampled canonical arc transforms to a uniformly sampled one wherever the road points.
  */
 import type { Corners, CornerTrim } from '../../../core/model/types';
-import {
-  type RoadCellShape, type RoadConnSide,
-} from '../../../core/domain/edge-cut/road-cut-states';
+import type { RoadCellShape, RoadConnSide } from '../../../core/domain/edge-cut/road-cut-states';
 import type { Rect } from '../../../core/grid/rect';
 
 export type RoadPt = [number, number];
@@ -38,26 +36,24 @@ function roadFrame(side: RoadConnSide, box: Rect): RoadFrame {
 export const ROAD_FEATHER = 0.25;
 
 /** One primitive of a road outline in exact form: a straight segment, or a circular arc from `a`
- *  to `b` about centre `c` whose radius grows (`dr = 1`) or shrinks (`dr = -1`) as the outline
- *  insets toward the surface's interior. The region feather offsets these analytically — a line
- *  to a parallel line, an arc to a concentric arc — so nothing downstream is ever derived from a
- *  sampled chord, which is what keeps straight edges exactly straight and junctions exactly
+ *  to `b` about centre `c`, which lies inside the surface, so the arc's radius shrinks as the
+ *  outline insets toward the surface's interior. The region feather offsets these analytically — a
+ *  line to a parallel line, an arc to a concentric arc — so nothing downstream is ever derived from
+ *  a sampled chord, which is what keeps straight edges exactly straight and junctions exactly
  *  trimmed at every inset. */
 export type RoadEl =
   | { kind: 'line'; a: RoadPt; b: RoadPt }
-  | { kind: 'arc'; c: RoadPt; a: RoadPt; b: RoadPt; dr: 1 | -1 };
+  | { kind: 'arc'; c: RoadPt; a: RoadPt; b: RoadPt };
 
-/** The exact elements of a canonical kept shape (`dr = -1`: a kept arc shrinks as it insets);
- *  the full square for anything without a trimmed shape. */
-function keptElements(state: number | null): RoadEl[] {
+/** The exact elements of a canonical kept shape; the full square for anything without a trimmed shape. */
+function keptElements(state: number): RoadEl[] {
   const L = (ax: number, ay: number, bx: number, by: number): RoadEl => ({ kind: 'line', a: [ax, ay], b: [bx, by] });
-  const A = (c: RoadPt, a: RoadPt, b: RoadPt): RoadEl => ({ kind: 'arc', c, a, b, dr: -1 });
+  const A = (c: RoadPt, a: RoadPt, b: RoadPt): RoadEl => ({ kind: 'arc', c, a, b });
   switch (state) {
     case 1: return [L(0, 0, 2, 0), A([0, 0], [2, 0], [0, 2]), L(0, 2, 0, 0)];
     case 2: return [L(0, 2, 2, 2), A([0, 2], [2, 2], [0, 0]), L(0, 0, 0, 2)];
     case 3: return [L(0, 0, 0, 2), L(0, 2, 2, 2), L(2, 2, 0, 0)];
     case 4: return [L(0, 0, 2, 0), L(2, 0, 0, 2), L(0, 2, 0, 0)];
-    case 5: return [L(0, 0, 1, 1), L(1, 1, 0, 2), L(0, 2, 0, 0)];
     default: return [L(0, 0, 2, 0), L(2, 0, 2, 2), L(2, 2, 0, 2), L(0, 2, 0, 0)];
   }
 }
@@ -66,10 +62,12 @@ function txEl(el: RoadEl, frame: RoadFrame): RoadEl {
   const tx = ([u, v]: RoadPt): RoadPt => roadTxPt(u, v, frame);
   return el.kind === 'line'
     ? { kind: 'line', a: tx(el.a), b: tx(el.b) }
-    : { kind: 'arc', c: tx(el.c), a: tx(el.a), b: tx(el.b), dr: el.dr };
+    : { kind: 'arc', c: tx(el.c), a: tx(el.a), b: tx(el.b) };
 }
 
-/** The drawn outline of a road tile holding `shape` (`roadCellShape`) as exact elements, the `t = 0` shape. */
+/** The drawn outline of a road tile holding `shape` (`roadCellShape`) as exact elements, the `t = 0`
+ *  shape. It is all the tile draws: the part of the cell a cut leaves open shows the ground, whatever
+ *  surface stands beside it. */
 export function roadBodyElements(shape: RoadCellShape, box: Rect): RoadEl[] {
   const frame = roadFrame(shape.conn, box);
   return keptElements(shape.state).map((el) => txEl(el, frame));
@@ -98,7 +96,6 @@ function roadCanonicalPoly(corners: Corners | undefined): RoadPt[] | null {
   if (sq(tl) && !sq(tr) && sq(bl) && sq(br)) return [[0, 2], ...arc(0, 2, 0, -Math.PI / 2)];  // TR fan
   if (!sq(tl) && !sq(tr) && sq(bl) && sq(br)) return [[0, 0], [0, 2], [2, 2]];                 // diagonal \
   if (sq(tl) && sq(tr) && !sq(bl) && !sq(br)) return [[0, 0], [2, 0], [0, 2]];                 // diagonal /
-  if (sq(tl) && !sq(tr) && sq(bl) && !sq(br)) return [[0, 0], [1, 1], [0, 2]];                 // wedge
   return null;
 }
 

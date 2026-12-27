@@ -15,7 +15,7 @@ import { COMMAND_BY_ID } from '../../../../editor/commands/commands';
 import { commandOnCombo } from '../../../../state/keymap/resolve';
 import type { ToolbarContext } from '../../../../state/keymap/toolbar';
 import { BOARD_IN, CLUSTER_IN, ROW_IN, ROW_IN_REDUCED } from './motion';
-import { KEY_ROWS, NUMPAD, NUMPAD_COLS, NUMPAD_ROWS_N, NAV, NAV_COLS, NAV_ROWS_N, CATEGORY_COLOR, comboFor, rowsForLayout, type KeyboardLayout, type KeyDef, type Layer } from './layout';
+import { KEY_ROWS, NUMPAD, NUMPAD_COLS, NUMPAD_ROWS_N, NAV, NAV_COLS, NAV_ROWS_N, CATEGORY_COLOR, comboFor, type KeyDef, type Layer } from './layout';
 import { useInteractionProfiles } from '../../../design/input-mode';
 
 // Keycap metrics, sized so the labels stay legible after the chrome zoom shrinks the card.
@@ -43,7 +43,7 @@ export const BOARD_OUTER_W = KEYBOARD_W + 2 * BOARD_RING;
 /** A keycap and its slot, in board pixels. Spacers have no visible keycap. */
 interface PositionedKey { key: KeyDef; x: number; y: number; slot: string }
 interface MovingKey { from?: PositionedKey; to?: PositionedKey }
-interface BoardView { layout: KeyboardLayout; layer: Layer; index: Map<string, string>; toolbar: ToolbarContext }
+interface BoardView { rows: KeyDef[][]; layer: Layer; index: Map<string, string>; toolbar: ToolbarContext }
 interface KeyTransition { keys: MovingKey[]; before: BoardView; after: BoardView; id: number }
 
 function keyPositions(rows: KeyDef[][]): PositionedKey[] {
@@ -51,22 +51,30 @@ function keyPositions(rows: KeyDef[][]): PositionedKey[] {
   rows.forEach((row, ri) => {
     let x = 0;
     row.forEach((key, ki) => {
+      const w = (key.w ?? 1) * UNIT + ((key.w ?? 1) - 1) * GAP;
       if (!key.spacer) positions.push({ key, x, y: ri * (KEY_H + GAP), slot: `${ri}-${ki}` });
-      x += (key.w ?? 1) * UNIT + ((key.w ?? 1) - 1) * GAP + GAP;
+      x += w + GAP;
     });
   });
   return positions;
 }
 
 function gridPositions(keys: KeyDef[], tag: number, x: number, y: number): PositionedKey[] {
-  return keys.map((key, i) => ({ key, slot: `${tag}-${i}`,
-    x: x + (key.col! - 1) * (UNIT + GAP), y: y + (key.row! - 1) * (KEY_H + GAP) }));
+  return keys.map((key, i) => ({
+    key,
+    slot: `${tag}-${i}`,
+    x: x + (key.col! - 1) * (UNIT + GAP),
+    y: y + (key.row! - 1) * (KEY_H + GAP),
+  }));
 }
 
 /** Follow the editable binding, so its tinted keycap travels even when the printed legend stays put. */
 function bindingMoves(before: BoardView, after: BoardView): MovingKey[] {
-  const positions = [...keyPositions(rowsForLayout(after.layout)),
-    ...gridPositions(NAV, NAV_TAG, NAV_X, 0), ...gridPositions(NUMPAD, NUMPAD_TAG, NUMPAD_X, NUMPAD_Y)];
+  const positions = [
+    ...keyPositions(after.rows),
+    ...gridPositions(NAV, NAV_TAG, NAV_X, 0),
+    ...gridPositions(NUMPAD, NUMPAD_TAG, NUMPAD_X, NUMPAD_Y),
+  ];
   const primaryKeys = (view: BoardView) => {
     const keys = new Map<string, PositionedKey>();
     for (const position of positions) {
@@ -88,83 +96,43 @@ function bindingMoves(before: BoardView, after: BoardView): MovingKey[] {
   });
 }
 
-/** Match unchanged slots first, then travelling letters, then the same physical key. Remaining
- *  changed legends pair with the nearest free slot, so even punctuation vacated by a letter gets a
- *  complete transition; ISO-only keys enter or leave on their own. */
-function layoutMoves(before: PositionedKey[], after: PositionedKey[]): MovingKey[] {
-  const oldFree = new Set(before.map((_, i) => i));
-  const newFree = new Set(after.map((_, i) => i));
-  const moving: MovingKey[] = [];
-  const pair = (i: number, j: number, animate: boolean) => {
-    oldFree.delete(i); newFree.delete(j);
-    if (animate) moving.push({ from: before[i]!, to: after[j]! });
-  };
-  for (const i of oldFree) {
-    const a = before[i]!;
-    const j = [...newFree].find((n) => {
-      const b = after[n]!;
-      return a.key.base === b.key.base && a.key.label === b.key.label && a.x === b.x && a.y === b.y && (a.key.w ?? 1) === (b.key.w ?? 1);
-    });
-    if (j !== undefined) pair(i, j, false);
-  }
-  for (const i of oldFree) {
-    const a = before[i]!;
-    if (!/^[A-Z]$/.test(a.key.label)) continue;
-    const j = [...newFree].find((n) => after[n]!.key.label === a.key.label);
-    if (j !== undefined) pair(i, j, true);
-  }
-  for (const i of oldFree) {
-    const j = [...newFree].find((n) => after[n]!.key.base === before[i]!.key.base);
-    if (j !== undefined) pair(i, j, true);
-  }
-  for (const i of oldFree) {
-    const a = before[i]!;
-    const nearest = [...newFree].sort((m, n) => {
-      const distance = (b: PositionedKey) => Math.hypot(a.x - b.x, a.y - b.y);
-      return distance(after[m]!) - distance(after[n]!);
-    })[0];
-    if (nearest !== undefined) pair(i, nearest, true);
-  }
-  for (const i of oldFree) moving.push({ from: before[i]! });
-  for (const j of newFree) moving.push({ to: after[j]! });
-  return moving;
-}
-
-
-export function KeyboardBoard({ layout, layer, index, toolbar, aliases, selectedId, label, zoom, onPick, onToggleMod }: {
-  layout: KeyboardLayout;
+export function KeyboardBoard({ rows, layer, index, toolbar, aliases, selectedId, chosenKey, label, zoom, onPick, onPickKey, onToggleMod }: {
+  /** The main block as the system layout labels it (`layout.ts:relabelKeys`). */
+  rows: KeyDef[][];
   layer: Layer;
   /** The commands bound per combo, and the alias keys that also reach one. */
   index: Map<string, string>;
   toolbar: ToolbarContext;
   aliases: Map<string, string>;
   selectedId: string | null;
+  /** The key being given a command, as its combo at the layer it was pressed in. */
+  chosenKey: string | null;
   label: (id: string) => string;
   zoom: number;
+  /** A press on a key that carries a command, and on one that carries none. */
   onPick: (id: string) => void;
+  onPickKey: (combo: string) => void;
   onToggleMod: (mod: 'ctrl' | 'alt' | 'shift') => void;
 }) {
   const reduced = useReducedMotionConfig();
-  const previous = useRef<BoardView>({ layout, layer, index, toolbar });
+  const prevView = useRef<BoardView>({ rows, layer, index, toolbar });
   const nextTransitionId = useRef(0);
   const [keyTransition, setKeyTransition] = useState<KeyTransition | null>(null);
   useLayoutEffect(() => {
-    const before = previous.current;
-    const after = { layout, layer, index, toolbar };
-    previous.current = after;
-    const keys = reduced ? [] : before.layout !== layout
-      ? layoutMoves(keyPositions(rowsForLayout(before.layout)), keyPositions(rowsForLayout(layout)))
-      : before.toolbar === toolbar && before.index !== index ? bindingMoves(before, after) : [];
+    const before = prevView.current;
+    const after: BoardView = { rows, layer, index, toolbar };
+    prevView.current = after;
+    const keys = reduced ? []
+      : before.rows === rows && before.toolbar === toolbar && before.index !== index ? bindingMoves(before, after) : [];
     if (!keys.length) { setKeyTransition(null); return; }
     setKeyTransition({ keys, before, after, id: ++nextTransitionId.current });
     const delay = seconds('keyboard.layout.change') * 1000 + 80;
     const timer = window.setTimeout(() => setKeyTransition(null), delay);
     return () => window.clearTimeout(timer);
-  }, [layout, layer, index, toolbar, reduced]);
+  }, [rows, layer, index, toolbar, reduced]);
   // Destination slots are painted by the moving copies until they settle.
-  const movingSlots = new Set(keyTransition?.keys.flatMap(({ to }) => to ? [to.slot] : []));
-  const leavingSlots = new Set(keyTransition?.before.layout === layout
-    ? keyTransition.keys.flatMap(({ from }) => from ? [from.slot] : []) : []);
+  const movingSlots = new Set(keyTransition?.keys.flatMap(({ to }) => (to ? [to.slot] : [])));
+  const leavingSlots = new Set(keyTransition?.keys.flatMap(({ from }) => (from ? [from.slot] : [])));
   // The board's fitting zoom shrinks its keycap text below the card's, so it resolves its own weights.
   const weights = useWeightVars(zoom);
   const profiles = useInteractionProfiles();
@@ -172,12 +140,9 @@ export function KeyboardBoard({ layout, layer, index, toolbar, aliases, selected
   const pick = onPick;
   const toggleMod = onToggleMod;
   const renderKey = (key: KeyDef, ri: number, ki: number, copy?: BoardView) => {
-    // Physical keys keep their React identity when the ISO extra key shifts row indices. Otherwise
-    // an unchanged key inherits its neighbour's animated color or mounts with a transparent fill.
-    const identity = key.layerOf ? `${key.base}-${ki < 2 ? 'left' : 'right'}` : key.base;
     const w = key.w ?? key.colSpan ?? 1;
     const width = w * UNIT + (w - 1) * GAP;
-    if (key.spacer) return <div key={`spacer-${ri}-${ki}`} style={{ width, height: KEY_H, flex: '0 0 auto' }} />;
+    if (key.spacer) return <div key={`${ri}-${ki}`} style={{ width, height: KEY_H, flex: '0 0 auto' }} />;
     const grid = !copy && key.col != null;
     const keyLayer = copy?.layer ?? layer;
     const keyIndex = copy?.index ?? index;
@@ -187,7 +152,7 @@ export function KeyboardBoard({ layout, layer, index, toolbar, aliases, selected
     // An alias key (arrow→pan, backspace→delete, ctrl+y→redo) shows its command but isn't the
     // command's editable primary binding — mark it with a dashed border.
     const isAlias = !!combo && !!cmd && !keyIndex.has(combo);
-    const isSelected = !!cmd && cmd.id === selectedId;
+    const isSelected = !copy && chosenKey ? combo === chosenKey : !!cmd && cmd.id === selectedId;
     // A key that represents a modifier layer lights up while that layer is engaged, whether or not it
     // also carries a command: `mod` (Ctrl/Alt, which toggle on click) and `layerOf` (Shift, which
     // holds the constrain binding and stays selectable) both count, in every combination.
@@ -225,27 +190,27 @@ export function KeyboardBoard({ layout, layer, index, toolbar, aliases, selected
 
     // A travelling copy mounts mid-scene: paint its color immediately instead of animating
     // from the browser's transparent default. Real keycaps still animate on layer changes.
-    const isCopy = !!copy;
-    if (isCopy) st.backgroundColor = bg;
+    if (copy) st.backgroundColor = bg;
 
     const onClick = (): void => {
       if (key.mod) { toggleMod(key.mod); return; }
       if (key.fixed) return;
       if (cmd) pick(cmd.id);
+      else if (combo) onPickKey(combo);
     };
 
     return (
       <motion.div
-        key={identity}
+        key={`${ri}-${ki}`}
         style={st}
         onClick={onClick}
         title={cmd ? label(cmd.id) : undefined}
-        animate={isCopy ? undefined : { backgroundColor: bg }}
+        animate={copy ? undefined : { backgroundColor: bg }}
         whileHover={interactive ? profiles.keyboardKey.whileHover : undefined}
         whileTap={interactive ? profiles.keyboardKey.whileTap : undefined}
         transition={{ default: framerMotion('control.settle'), backgroundColor: framerMotion('control.tint') }}
      >
-        {/* The engraved glyph stays in place when switching modifier layers. */}
+        {/* The engraved glyph never changes with the layer, so it stays put and is not animated. */}
         <span style={{ position: 'absolute', top: 4, left: 6, ...roleFont('small'), color: inkTint(key.fixed ? 0.55 : 0.5) }}>
           {key.label}
         </span>
@@ -281,10 +246,10 @@ export function KeyboardBoard({ layout, layer, index, toolbar, aliases, selected
   };
 
   const board = (rows: KeyDef[][]) => (
-    <motion.div variants={CLUSTER_IN} style={{ position: 'relative', display: 'flex', flexDirection: 'column', gap: GAP, alignItems: 'flex-start' }}>
+    <motion.div variants={CLUSTER_IN} style={{ display: 'flex', flexDirection: 'column', gap: GAP, alignItems: 'flex-start' }}>
       {rows.map((row, ri) => (
         <motion.div key={ri} variants={rowIn} style={{ display: 'flex', gap: GAP }}>
-          {row.map((key, ki) => renderKey(key, ri, ki))}
+          {row.map((k, ki) => renderKey(k, ri, ki))}
         </motion.div>
       ))}
     </motion.div>
@@ -292,28 +257,35 @@ export function KeyboardBoard({ layout, layer, index, toolbar, aliases, selected
 
   // One board-wide overlay lets copies travel between the main block, arrows and numpad.
   const transitionOverlay = (
-      <div aria-hidden data-testid="keyboard-transition" style={{ position: 'absolute', inset: `${BOARD_RING}px ${BOARD_RING}px 0`, zIndex: 3, pointerEvents: 'none' }}>
-        {keyTransition?.keys.map(({ from, to }, i) => {
-          const start = from ?? to!;
-          const finish = to ?? from!;
-          const transition = framerMotion('keyboard.layout.change');
-          return (
-            <motion.div key={`${keyTransition.id}-${i}`}
-              initial={{ x: start.x, y: start.y, opacity: from ? 1 : 0 }}
-              animate={{ x: finish.x, y: finish.y, opacity: to ? 1 : 0 }}
-              transition={transition} style={{ position: 'absolute', top: 0, left: 0, width: UNIT, height: KEY_H }}>
-              {/* Keep the destination opaque below the fading source, so their colors never reveal
-                  the pale board through two partly transparent keycaps. */}
-              {from && <motion.div initial={{ opacity: 1 }} animate={{ opacity: to ? 0 : 1 }} transition={transition} style={{ position: 'absolute', inset: 0, zIndex: 1 }}>
+    <div aria-hidden data-testid="keyboard-transition" style={{ position: 'absolute', inset: `${BOARD_RING}px ${BOARD_RING}px 0`, zIndex: 3, pointerEvents: 'none' }}>
+      {keyTransition?.keys.map(({ from, to }, i) => {
+        const start = from ?? to!;
+        const finish = to ?? from!;
+        const transition = framerMotion('keyboard.layout.change');
+        return (
+          <motion.div
+            key={`${keyTransition.id}-${i}`}
+            initial={{ x: start.x, y: start.y, opacity: from ? 1 : 0 }}
+            animate={{ x: finish.x, y: finish.y, opacity: to ? 1 : 0 }}
+            transition={transition}
+            style={{ position: 'absolute', top: 0, left: 0, width: UNIT, height: KEY_H }}
+          >
+            {/* Keep the destination opaque below the fading source, so their colors never reveal
+                the pale board through two partly transparent keycaps. */}
+            {from && (
+              <motion.div initial={{ opacity: 1 }} animate={{ opacity: to ? 0 : 1 }} transition={transition} style={{ position: 'absolute', inset: 0, zIndex: 1 }}>
                 {renderKey(from.key, -1, i, keyTransition.before)}
-              </motion.div>}
-              {to && <div style={{ position: 'absolute', inset: 0 }}>
+              </motion.div>
+            )}
+            {to && (
+              <div style={{ position: 'absolute', inset: 0 }}>
                 {renderKey(to.key, -2, i, keyTransition.after)}
-              </div>}
-            </motion.div>
-          );
-        })}
-      </div>
+              </div>
+            )}
+          </motion.div>
+        );
+      })}
+    </div>
   );
 
   // The nav + numpad clusters settle as one unit each — staggering their individual keys as well
@@ -334,8 +306,8 @@ export function KeyboardBoard({ layout, layer, index, toolbar, aliases, selected
       initial="hidden"
       animate="show"
       style={{ position: 'relative', display: 'flex', gap: BOARD_GAP, alignItems: 'flex-start', width: 'max-content', flex: '0 0 auto', padding: `${BOARD_RING}px ${BOARD_RING}px 0`, zoom, ...weights }}
-       >
-      {board(rowsForLayout(layout))}
+    >
+      {board(rows)}
       {gridBoard(NAV, NAV_COLS, NAV_ROWS_N, NAV_TAG)}
       {/* numpad's NumLk row starts at the number-row level (one row down) so its bottom aligns */}
       {gridBoard(NUMPAD, NUMPAD_COLS, NUMPAD_ROWS_N, NUMPAD_TAG, NUMPAD_Y)}

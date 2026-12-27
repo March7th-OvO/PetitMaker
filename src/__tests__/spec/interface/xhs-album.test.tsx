@@ -29,6 +29,8 @@ import { openSave } from '../../../io/save/open-save';
 import { getMapTemplate } from '../../../config/maps';
 import { runImageExport } from '../../../io/export/run/run-image-export';
 import { LiteShareWindow } from '../../../ui/lite/LiteShareWindow';
+// The package's classic script that holds the album write, as the entry page loads it ahead of the app.
+import '../../../lite/album-tap.js';
 
 const SAVE = translateFor('en', 'lite.save_album');
 const TAP = translateFor('en', 'export.tap_to_save');
@@ -59,7 +61,7 @@ const pressWhenReady = async (name: string) => {
 beforeEach(() => {
   localStorage.clear();
   vi.mocked(runImageExport).mockReset();
-  vi.mocked(runImageExport).mockResolvedValue({ status: 'done', blob: new Blob([new Uint8Array(1000)], { type: 'image/png' }), carriesCode: false, codeTooSmall: false, codeFailed: false, codeNotice: null });
+  vi.mocked(runImageExport).mockResolvedValue({ status: 'done', blob: new Blob([new Uint8Array(1000)], { type: 'image/png' }), carriesCode: false, codeTooSmall: false, codeNotice: null });
 });
 afterEach(() => {
   cleanup();
@@ -102,7 +104,7 @@ describe('saving the picture to the Xiaohongshu album', () => {
     act(() => { useEditorStore.getState().setModal('share', true); });
     await pressWhenReady(SAVE);
     const tap = await screen.findByRole('button', { name: TAP });
-    fireEvent.click(screen.getByRole('switch', { name: translateFor('en', 'export.importable') }));
+    fireEvent.click(screen.getByRole('button', { name: translateFor('en', 'export.preset_plain') }));
     await screen.findByRole('button', { name: SAVE });
     expect(screen.queryByRole('button', { name: TAP })).toBeNull();
     fireEvent.click(tap);

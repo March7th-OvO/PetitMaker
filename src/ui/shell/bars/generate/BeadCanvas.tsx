@@ -3,7 +3,7 @@ import { beadCopy } from '../../../../i18n/terms/bead-art';
 import { clamp } from '../../../../core/base/math';
 import type { BeadDesign, BeadSize } from '../../../../core/model/bead-design';
 import type { MacroCoord } from '../../../../core/model/types';
-import { clientPoint, toClientPoint } from '../../../../platform/device/viewport-space';
+import { clientPoint, toClientPoint } from '../../../../platform/device/viewport/viewport-space';
 import { adjustBeadCrop, beadImageFrame, drawBeadCrop, type BeadCropEdge } from '../../../../tools/generation/facts';
 import type { BeadFit, SourceRect, SourcePixels } from '../../../../tools/generation/stencil';
 import { paintBeadChart, paintBeadRules } from '../../../../view/shared/bead-chart';

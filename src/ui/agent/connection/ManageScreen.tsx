@@ -5,6 +5,7 @@
  */
 import { useEditorStore } from '../../../state/store';
 import { useEffectEvent } from '../../primitives/render/use-effect-event';
+import { SHARES_ORIGIN } from '../../../platform/build/edition';
 import { Pill } from '../../primitives/controls/Pill';
 import { providerName } from '../../../i18n/terms/providers';
 import { EffortControl } from './EffortControl';
@@ -333,7 +334,7 @@ export function ManageScreen({
       {/* What this device keeps, one row each: its name, how much there is, and the action that clears it. */}
       <Cell testId="manage-verbs" style={{ padding: KEPT_CELL_PAD }}>
         {keyed && (
-        <KeptRow icon="pw-key" name={t('agent.setup_manage_key')} fact={t(anonymous ? 'agent.setup_manage_no_key' : 'agent.setup_manage_on_device')}>
+        <KeptRow icon="pw-key" name={t('agent.setup_manage_key')} fact={t(anonymous ? 'agent.setup_manage_no_key' : SHARES_ORIGIN ? 'agent.setup_manage_this_visit' : 'agent.setup_manage_on_device')}>
           <ConfirmPill testId="manage-forget-key" on="inset" title={t(forgetQuestion)} actLabel={t(forgetLabel)} help="agent-setup" onConfirm={forget}>
             {t(anonymous ? 'agent.setup_manage_disconnect' : 'agent.setup_manage_key_clear')}
           </ConfirmPill>

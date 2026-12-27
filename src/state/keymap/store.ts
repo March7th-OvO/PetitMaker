@@ -3,12 +3,11 @@
  */
 import { create } from 'zustand';
 import { readPref, writePref } from '../../platform/storage/prefs';
-import { normalizeCombo, splitCombo } from '../../platform/input/combo';
-import { COMMAND_META, KEYMAP_REVISION, META_BY_ID, PRESETS, UI_ZOOM_IDS, comboBindable, withCurrentIds } from './registry';
-import { bindingIndex, currentBinds, effectiveCombo, overridesFor, uiZoomVariantCombos, type Overrides } from './resolve';
-import { CONTEXT_FREE_TOOLBAR, TOOLBAR_CONTEXTS, type ToolbarContext } from './toolbar';
-
-interface RebindResult { ok: boolean; displaced?: string; reason?: 'reserved-combo' | 'unbindable-key' | 'conflicting-combo' }
+import { normalizeCombo } from '../../platform/input/combo';
+import { COMMAND_META, KEYMAP_REVISION, META_BY_ID, PRESETS, withCurrentIds } from './registry';
+import { rebindPlan, restorePlan, type RebindPlan, type RebindResult } from './rebind';
+import { effectiveCombo, overridesFor, type Overrides } from './resolve';
+import { TOOLBAR_CONTEXTS, type ToolbarContext } from './toolbar';
 
 function load(): Overrides {
   try {
@@ -69,17 +68,14 @@ function persist(o: Overrides): void {
 
 interface KeybindStore {
   overrides: Overrides;
-  /** Assign `combo` to `id`, giving its current holder the command's previous binding. If `id` was
-   *  unbound, its previous binding is null. Returns the id that previously held the target combo.
-   *  Refuses a key the browser or the system takes
-   *  (`registry.ts:UNBINDABLE_KEYS`) and a shifted twin of a live UI-zoom binding
-   *  (`uiZoomVariantCombos`), which the zoom listener would answer alongside it. */
+  /** Gives `id` the key `combo` by `rebind.ts:rebindPlan`'s rule: a command that holds it takes the
+   *  key `id` had in `context` (`exchanged`), or is left without one where `id` had none. */
   rebind: (id: string, combo: string, context?: ToolbarContext) => RebindResult;
   /** Explicitly unbind a command (override = null). */
   clear: (id: string) => void;
-  /** Return one command to its shipped combo in `context`, exchanging with its holder via `rebind`.
-   *  A command shipped unbound is cleared. */
-  restoreDefault: (id: string, context?: ToolbarContext) => void;
+  /** Returns one command to its shipped combo in `context`, by the same rule as `rebind`; a command
+   *  shipped unbound is cleared. */
+  restoreDefault: (id: string, context?: ToolbarContext) => RebindResult;
   /** Replace the entire keymap from a binds map (id → combo|null). Commands absent from `binds` fall
    *  back to their default; a combo equal to the default stores no override. Used by preset-apply +
    *  JSON import (the caller validates uniqueness first). */
@@ -96,78 +92,13 @@ export const useKeybinds = create<KeybindStore>((set, get) => ({
   overrides: load(),
   recording: false,
   setRecording: (on) => set((s) => (s.recording === on ? s : { recording: on })),
-  rebind: (id, combo, context) => {
-    const cmd = META_BY_ID.get(id);
-    const n = normalizeCombo(combo);
-    if (!cmd || !n) return { ok: false };
-    if (!comboBindable(n)) return { ok: false, reason: 'unbindable-key' };
-    // A zoom command may sit on its own twin (moving the pair around is what a rebind of it means);
-    // anything else landing there would fire together with the zoom.
-    const before = get().overrides;
-    if (!UI_ZOOM_IDS.includes(id) && uiZoomVariantCombos(before).has(n)) {
-      return { ok: false, reason: 'reserved-combo' };
-    }
-    const next: Overrides = { ...before };
-    const exchanges = new Map<string, string | null>();
-    const defaultCombo = effectiveCombo({}, id, context);
-    if (defaultCombo && normalizeCombo(defaultCombo) === n) delete next[id];
-    else next[id] = n;
-    // A custom binding applies in every available toolbar, including ones not currently shown.
-    const own = id in next ? { [id]: next[id]! } : {};
-    const active = context ?? CONTEXT_FREE_TOOLBAR;
-    for (const scope of [active, ...TOOLBAR_CONTEXTS.filter((scope) => scope !== active)]) {
-      const target = effectiveCombo(own, id, scope);
-      if (!target) continue;
-      const holder = bindingIndex(before, scope).get(normalizeCombo(target));
-      if (holder && holder !== id && !exchanges.has(holder)) {
-        const previous = effectiveCombo(before, id, scope);
-        exchanges.set(holder, previous === null ? null : normalizeCombo(previous));
-      }
-    }
-    for (const [holder, previous] of exchanges) next[holder] = previous;
-
-    // Toolbar defaults can differ by context, while exchanged overrides are global. Reject an
-    // exchange that would collide in another toolbar or take a third command's effective binding.
-    if (exchanges.size > 0) {
-      const reserved = uiZoomVariantCombos(next);
-      for (const [holder, previous] of exchanges) {
-        if (!previous) continue;
-        // A one-shot shortcut needs a key in addition to any modifier flags.
-        if (!splitCombo(previous).key && !META_BY_ID.get(holder)?.continuous) {
-          return { ok: false, reason: 'conflicting-combo' };
-        }
-        if (reserved.has(previous) && !UI_ZOOM_IDS.includes(holder)) {
-          return { ok: false, reason: 'reserved-combo' };
-        }
-      }
-      for (const scope of TOOLBAR_CONTEXTS) {
-        const oldBinds = currentBinds(before, scope);
-        const newBinds = currentBinds(next, scope);
-        const used = new Set<string>();
-        for (const [command, key] of newBinds) {
-          const old = oldBinds.get(command);
-          const expected = command === id ? effectiveCombo(own, id, scope) : old;
-          if (!exchanges.has(command) && expected && key !== normalizeCombo(expected)) {
-            return { ok: false, reason: 'conflicting-combo' };
-          }
-          if (key && used.has(key)) return { ok: false, reason: 'conflicting-combo' };
-          if (key) used.add(key);
-        }
-      }
-    }
-    set({ overrides: next }); persist(next);
-    return { ok: true, displaced: exchanges.keys().next().value };
-  },
+  rebind: (id, combo, context) => carryOut(rebindPlan(get().overrides, id, combo, context)),
   clear: (id) => {
     if (!META_BY_ID.has(id)) return;
     const next: Overrides = { ...get().overrides, [id]: null };
     set({ overrides: next }); persist(next);
   },
-  restoreDefault: (id, context) => {
-    const defaults = effectiveCombo({}, id, context);
-    if (defaults) get().rebind(id, defaults, context);
-    else get().clear(id);
-  },
+  restoreDefault: (id, context) => carryOut(restorePlan(get().overrides, id, context)),
   applyBinds: (binds, exactOverrides) => {
     if (exactOverrides) { set({ overrides: { ...exactOverrides } }); persist(exactOverrides); return; }
     const next = overridesFor(binds);
@@ -175,3 +106,12 @@ export const useKeybinds = create<KeybindStore>((set, get) => ({
   },
   resetAll: () => { set({ overrides: {} }); persist({}); },
 }));
+
+/** Writes a plan's keymap and answers with what it did to the other commands; a refusal writes nothing. */
+function carryOut(plan: RebindPlan): RebindResult {
+  if (!plan.ok) return plan;
+  const { overrides, ...effect } = plan;
+  useKeybinds.setState({ overrides });
+  persist(overrides);
+  return effect;
+}

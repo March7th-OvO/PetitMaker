@@ -1,53 +1,83 @@
 // @vitest-environment jsdom
-/** Keyboard shortcuts: every one rebinds, an occupied binding is exchanged, none reaches the map behind a window, and a
- *  keymap saved before a command existed gives it its style's key where that key is free. */
+/** Keyboard shortcuts: every one rebinds, a held key is exchanged, a key with no command is offered one,
+ *  none reaches the map behind a window, a keymap saved before a command existed gives it its style's
+ *  key where that key is free, and a keymap the released app saved opens as it was written. */
 import { afterEach, beforeEach, describe, expect, vi } from 'vitest';
 import { cleanup, fireEvent, render } from '@testing-library/react';
 import { spec } from '../../_support/spec';
 import { useKeybinds } from '../../../state/keymap/store';
-import { COMMAND_META } from '../../../state/keymap/registry';
-import { effectiveCombo } from '../../../state/keymap/resolve';
+import { COMMAND_META, KEYMAP_REVISION } from '../../../state/keymap/registry';
+import { commandsForKey, effectiveCombo, type Overrides } from '../../../state/keymap/resolve';
+import { TOOLBAR_CONTEXTS, type ToolbarContext } from '../../../state/keymap/toolbar';
+import { normalizeCombo } from '../../../platform/input/combo';
 import { ShortcutManager } from '../../../platform/input/shortcut-manager';
 import { ModalShell } from '../../../ui/primitives/window/ModalShell';
 import { readPref, removePref, writePref } from '../../../platform/storage/prefs';
 
 const bound = (id: string): string | null => effectiveCombo(useKeybinds.getState().overrides, id);
+const boundIn = (id: string, toolbar: ToolbarContext, overrides: Overrides = useKeybinds.getState().overrides): string | null =>
+  effectiveCombo(overrides, id, toolbar);
 
 beforeEach(() => { useKeybinds.getState().resetAll(); });
 afterEach(() => { useKeybinds.getState().resetAll(); cleanup(); });
 
 describe('rebinding', () => {
-  spec('UI-15', 'takes an available new key for every shortcut', () => {
-    const combo = 'ctrl+alt+shift+k';
+  spec('UI-15', 'takes a new key for every shortcut', () => {
+    const combo = normalizeCombo('ctrl+alt+shift+k')!;
     for (const { id } of COMMAND_META) {
-      useKeybinds.getState().resetAll();
       const result = useKeybinds.getState().rebind(id, combo);
       expect(result.ok, id).toBe(true);
       expect(bound(id), id).toBe(combo);
     }
   });
 
-  spec('UI-15', 'exchanges left pan and auto trim in one edit and persists both bindings', () => {
-    const store = useKeybinds.getState();
-    expect(bound('camera.pan_left')).toBe('a');
-    expect(bound('tool.option_cycle')).toBe('q');
-    expect(store.rebind('camera.pan_left', 'q', 'terrain')).toEqual({ ok: true, displaced: 'tool.option_cycle' });
-    expect(bound('camera.pan_left')).toBe('q');
-    expect(bound('tool.option_cycle')).toBe('a');
-    expect(JSON.parse(readPref('keybinds')!)).toMatchObject({ 'camera.pan_left': 'q', 'tool.option_cycle': 'a' });
-    expect(store.rebind('camera.pan_left', 'a', 'terrain').ok).toBe(true);
-    expect(bound('camera.pan_left')).toBe('a');
-    expect(bound('tool.option_cycle')).toBe('q');
+  spec('UI-15', 'exchanges the keys of two commands when the one being set has a key, in every toolbar', () => {
+    for (const toolbar of TOOLBAR_CONTEXTS) {
+      useKeybinds.getState().resetAll();
+      const result = useKeybinds.getState().rebind('camera.pan_left', 'q', toolbar);
+      expect(result, toolbar).toEqual({ ok: true, exchanged: 'tool.option_cycle', unbound: [] });
+      for (const shown of TOOLBAR_CONTEXTS) {
+        expect(boundIn('camera.pan_left', shown), shown).toBe('q');
+        if (boundIn('tool.option_cycle', shown, {}) !== null) expect(boundIn('tool.option_cycle', shown), shown).toBe('a');
+      }
+    }
   });
 
-  spec('UI-15', 'keeps both keys when an exchange would take a third binding in another toolbar', () => {
-    const store = useKeybinds.getState();
-    const combo = 'ctrl+alt+shift+k';
-    expect(store.rebind('tool.erase', combo, 'terrain').ok).toBe(true);
-    expect(store.rebind('tool.trim', combo, 'terrain')).toEqual({ ok: false, reason: 'conflicting-combo' });
-    expect(bound('tool.erase')).toBe(combo);
-    expect(bound('tool.trim')).toBe('3');
-    expect(effectiveCombo(useKeybinds.getState().overrides, 'tool.shape_cycle', 'region')).toBe('3');
+  spec('UI-15', 'leaves the holder unbound when the command being set has no key', () => {
+    const result = useKeybinds.getState().rebind('surface.mountain', 'q', 'terrain');
+    expect(result).toEqual({ ok: true, unbound: ['tool.option_cycle'] });
+    expect(boundIn('surface.mountain', 'terrain')).toBe('q');
+    expect(boundIn('tool.option_cycle', 'terrain')).toBeNull();
+  });
+
+  spec('UI-15', 'Reset exchanges with the holder of the shipped key, or leaves it unbound when the command had no key', () => {
+    useKeybinds.getState().rebind('camera.pan_left', 'q', 'terrain');
+    expect(useKeybinds.getState().restoreDefault('camera.pan_left', 'terrain')).toEqual({ ok: true, exchanged: 'tool.option_cycle', unbound: [] });
+    expect(useKeybinds.getState().overrides).toEqual({});
+
+    useKeybinds.getState().rebind('surface.mountain', 'q', 'terrain');
+    expect(useKeybinds.getState().restoreDefault('tool.option_cycle', 'terrain')).toEqual({ ok: true, unbound: ['surface.mountain'] });
+    expect(boundIn('tool.option_cycle', 'terrain')).toBe('q');
+    expect(boundIn('surface.mountain', 'terrain')).toBeNull();
+  });
+
+  spec('UI-15', 'stores an exchange as two bindings', () => {
+    useKeybinds.getState().rebind('camera.pan_left', 'q', 'terrain');
+    expect(useKeybinds.getState().overrides).toEqual({ 'camera.pan_left': 'q', 'tool.option_cycle': 'a' });
+    expect(JSON.parse(readPref('keybinds')!)).toEqual({ 'camera.pan_left': 'q', 'tool.option_cycle': 'a' });
+  });
+
+  spec('UI-15', 'offers a key that carries no command the commands without a key, those that shipped with one first, and every command to a search', () => {
+    const overrides = { 'surface.mountain': 'q', 'tool.option_cycle': null };
+    const offered = commandsForKey(overrides, 'k', 'terrain', '', (id) => id).map((c) => c.id);
+    expect(offered[0]).toBe('tool.option_cycle');
+    for (const id of offered) expect(effectiveCombo(overrides, id, 'terrain'), id).toBeNull();
+    expect(commandsForKey(overrides, 'k', 'terrain', 'pan_left', (id) => id).map((c) => c.id)).toEqual(['camera.pan_left']);
+    for (const combo of ['k', 'shift+k', 'ctrl+k', 'alt+k']) {
+      useKeybinds.getState().resetAll();
+      expect(useKeybinds.getState().rebind('camera.pan_left', combo, 'terrain').ok, combo).toBe(true);
+      expect(boundIn('camera.pan_left', 'terrain'), combo).toBe(combo);
+    }
   });
 
   spec('UI-15', 'refuses a key the browser or the system takes, alone or under a modifier, and leaves the command on its key', () => {
@@ -120,6 +150,16 @@ describe('a keymap saved before a command existed', () => {
     expect(effectiveCombo(overrides, 'selection.flip')).toBeNull();
     expect(effectiveCombo(overrides, 'app.menu')).toBe('/');
     expect(detectPreset(overrides)).toBe('custom');
+  });
+
+  spec('UI-15', 'a keymap the released app saved after a key was taken opens as it was written', async () => {
+    const saved = { 'camera.pan_left': 'q', 'tool.option_cycle': null };
+    writePref('keybindsRevision', KEYMAP_REVISION);
+    const { overrides, effectiveCombo } = await openWith(saved);
+    expect(overrides).toEqual(saved);
+    expect(JSON.parse(readPref('keybinds')!)).toEqual(saved);
+    expect(effectiveCombo(overrides, 'camera.pan_left')).toBe('q');
+    expect(effectiveCombo(overrides, 'tool.option_cycle')).toBeNull();
   });
 
   spec('UI-15', 'a keymap saved once Flip existed keeps what it says of Flip', async () => {

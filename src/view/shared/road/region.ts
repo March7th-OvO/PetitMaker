@@ -17,7 +17,7 @@ import type { PlacedObject } from '../../../core/model/types';
 import type { RoadLookup } from '../../../core/domain/edge-cut/road-lookup';
 import { roadCellShape, roadCellShapeKey } from '../../../core/domain/edge-cut/road-cut-states';
 import { ROAD_ARC_STEPS, roadBodyElements, type RoadEl, type RoadPt } from './shape';
-import { cellKey, quantisedKey } from '../../../core/grid/rect';
+import { quantisedKey } from '../../../core/grid/rect';
 
 /** One ring of a region outline. `points(t)` is the ring inset by `t` cells toward the region's
  *  interior — for a hole that means outward from the hole. Fixed point count across `t`. */
@@ -25,7 +25,8 @@ interface RoadRegionRing {
   points(t: number): RoadPt[];
 }
 
-/** One connected road surface: tiles of one material at one level whose shapes join. */
+/** One connected road surface: every tile of one material at one level whose shapes join. It draws
+ *  in its own tiles' cells and nowhere else: the part of a cell a cut leaves open shows the ground. */
 export interface RoadRegion {
   /** The surface's material (catalogId of its tiles). */
   material: string;
@@ -33,27 +34,24 @@ export interface RoadRegion {
   elevation: number;
   /** The member road tiles. */
   members: PlacedObject[];
-  /** Every cell the region draws in: its member cells. */
-  cells: { x: number; y: number }[];
   /** Outer outline(s) and holes; which is which never matters to a renderer, because each
    *  vertex's inset direction already points into the surface. */
   rings: RoadRegionRing[];
-  /** The member shapes from which the outline was derived, for renderer caches. */
+  /** Everything the outline was derived from, as one comparable string: each member with the shape
+   *  it holds on the map. A renderer caching drawn regions must key on this: keying on the members'
+   *  ids alone goes stale when a member's cut changes. */
   signature: string;
-  /** The signature's entries with the cell each piece draws in: the entries near an area determine
-   *  the outline there as the whole signature determines the whole outline. */
+  /** The signature's entries, one per member in the members' order, with the cell each draws in: the
+   *  entries near an area determine the outline there as the whole signature determines the whole outline. */
   pieces: readonly RoadRegionPiece[];
 }
 
-/** One piece of a region: the cell it draws in, its signature entry (the tile, its cell and the
- *  shape it holds on the map, never its stored tokens, which mean another shape once the road
- *  turns), and the tile it is collected from with its place among that tile's pieces. */
+/** One member's piece of a region: its cell and its signature entry (the tile, its cell and the
+ *  shape it holds on the map, never its stored tokens, which mean another shape once the road turns). */
 interface RoadRegionPiece {
   x: number;
   y: number;
   key: string;
-  host: string;
-  part: number;
 }
 
 type Vec = readonly [number, number];
@@ -101,11 +99,11 @@ function lineNormal(el: Extract<RoadEl, { kind: 'line' }>): Vec {
   const d = norm(sub(el.b, el.a));
   return [-d[1], d[0]];
 }
-/** The direction an element's endpoint travels as the outline insets. */
+/** The direction an element's endpoint travels as the outline insets: an arc's toward its centre. */
 function offsetDir(el: RoadEl, p: RoadPt): Vec {
   if (el.kind === 'line') return lineNormal(el);
   const out = norm(sub(p, el.c));
-  return [el.dr * out[0], el.dr * out[1]];
+  return [-out[0], -out[1]];
 }
 /** An element's endpoint at inset `t`, before any trimming against its neighbour. */
 function offsetEndpoint(el: RoadEl, p: RoadPt, t: number): RoadPt {
@@ -114,11 +112,8 @@ function offsetEndpoint(el: RoadEl, p: RoadPt, t: number): RoadPt {
 }
 
 interface Piece {
-  part: number;            // the body piece within its tile
   road: PlacedObject;      // the tile whose cell this piece draws in
   shape: string;           // the key of the shape that tile holds on the map
-  material: string;        // the surface it belongs to
-  members: PlacedObject[]; // the member tiles this piece speaks for
   els: RoadEl[];
 }
 
@@ -148,24 +143,17 @@ function orientationOf(els: RoadEl[]): number {
 function reverseEls(els: RoadEl[]): RoadEl[] {
   return [...els].reverse().map((el) => (el.kind === 'line'
     ? { kind: 'line' as const, a: el.b, b: el.a }
-    : { kind: 'arc' as const, c: el.c, a: el.b, b: el.a, dr: el.dr }));
+    : { kind: 'arc' as const, c: el.c, a: el.b, b: el.a }));
 }
 
-/** The pieces of every surface, elements oriented one way (interior left of travel). */
+/** Each tile's piece, the outline of the shape it holds, elements oriented one way (interior left of travel). */
 function collectPieces(all: readonly PlacedObject[], roads: RoadLookup): Piece[] {
-  const pieces: Piece[] = [];
   const oriented = (els: RoadEl[]): RoadEl[] => (orientationOf(els) < 0 ? reverseEls(els) : els);
-  for (const road of all) {
+  return all.map((road) => {
     const { x, y } = road.position;
     const held = roadCellShape(roads, road);
-    const shape = roadCellShapeKey(held);
-    pieces.push({
-      part: 0, road, shape, material: road.catalogId, members: [road],
-      els: oriented(roadBodyElements(held, { x, y, w: 1, h: 1 })),
-    });
-
-  }
-  return pieces;
+    return { road, shape: roadCellShapeKey(held), els: oriented(roadBodyElements(held, { x, y, w: 1, h: 1 })) };
+  });
 }
 
 class UnionFind {
@@ -236,8 +224,30 @@ function junctionOf(prev: RoadEl, next: RoadEl): Junction {
   return { at, kind: 'bridge', steps: Math.max(1, Math.ceil(-turn / BRIDGE_STEP)) };
 }
 
+/** `trimPoint` where two lines meet, which most junctions are: its arithmetic step for step, on
+ *  plain numbers, since a sampled outline asks it once per corner and inset. */
+function trimLines(a: Extract<RoadEl, { kind: 'line' }>, b: Extract<RoadEl, { kind: 'line' }>, at: RoadPt, t: number): RoadPt {
+  let uax = a.b[0] - a.a[0], uay = a.b[1] - a.a[1];
+  const la = Math.hypot(uax, uay);
+  if (la < EPS) { uax = 0; uay = 0; } else { uax /= la; uay /= la; }
+  let ubx = b.b[0] - b.a[0], uby = b.b[1] - b.a[1];
+  const lb = Math.hypot(ubx, uby);
+  if (lb < EPS) { ubx = 0; uby = 0; } else { ubx /= lb; uby /= lb; }
+  // Each line's inward normal, which is also the way its end travels as the outline insets.
+  const nax = -uay, nay = uax, nbx = -uby, nby = ubx;
+  const gx = at[0] + ((nax + nbx) / 2) * t, gy = at[1] + ((nay + nby) / 2) * t;
+  const den = uax * uby - uay * ubx;
+  if (Math.abs(den) < EPS) return [gx, gy];
+  const pax = a.a[0] + nax * t, pay = a.a[1] + nay * t;
+  const pbx = b.a[0] + nbx * t, pby = b.a[1] + nby * t;
+  const s = ((pbx - pax) * uby - (pby - pay) * ubx) / den;
+  const x = pax + uax * s, y = pay + uay * s;
+  return Math.hypot(x - gx, y - gy) < Infinity ? [x, y] : [gx, gy];
+}
+
 /** The intersection of two offset elements nearest `guess` — the trimmed convex corner. */
 function trimPoint(prev: RoadEl, next: RoadEl, at: RoadPt, t: number): RoadPt {
+  if (prev.kind === 'line' && next.kind === 'line') return trimLines(prev, next, at, t);
   const dIn = offsetDir(prev, at), dOut = offsetDir(next, at);
   const guess: RoadPt = [at[0] + ((dIn[0] + dOut[0]) / 2) * t, at[1] + ((dIn[1] + dOut[1]) / 2) * t];
   const pick = (cands: RoadPt[]): RoadPt => {
@@ -248,21 +258,11 @@ function trimPoint(prev: RoadEl, next: RoadEl, at: RoadPt, t: number): RoadPt {
     }
     return best;
   };
-  const lineLine = (a: Extract<RoadEl, { kind: 'line' }>, b: Extract<RoadEl, { kind: 'line' }>): RoadPt[] => {
-    const ua = norm(sub(a.b, a.a)), ub = norm(sub(b.b, b.a));
-    const den = cross(ua, ub);
-    if (Math.abs(den) < EPS) return [];
-    const na = lineNormal(a), nb = lineNormal(b);
-    const pa: RoadPt = [a.a[0] + na[0] * t, a.a[1] + na[1] * t];
-    const pb: RoadPt = [b.a[0] + nb[0] * t, b.a[1] + nb[1] * t];
-    const s = cross(sub(pb, pa), ub) / den;
-    return [[pa[0] + ua[0] * s, pa[1] + ua[1] * s]];
-  };
   const lineCircle = (a: Extract<RoadEl, { kind: 'line' }>, b: Extract<RoadEl, { kind: 'arc' }>): RoadPt[] => {
     const u = norm(sub(a.b, a.a));
     const n = lineNormal(a);
     const p0: RoadPt = [a.a[0] + n[0] * t, a.a[1] + n[1] * t];
-    const R = Math.hypot(b.a[0] - b.c[0], b.a[1] - b.c[1]) + b.dr * t;
+    const R = Math.hypot(b.a[0] - b.c[0], b.a[1] - b.c[1]) - t;
     const w = sub(b.c, p0);
     const proj = dot(w, u);
     const d2 = dot(w, w) - proj * proj;
@@ -275,8 +275,8 @@ function trimPoint(prev: RoadEl, next: RoadEl, at: RoadPt, t: number): RoadPt {
     ];
   };
   const circleCircle = (a: Extract<RoadEl, { kind: 'arc' }>, b: Extract<RoadEl, { kind: 'arc' }>): RoadPt[] => {
-    const ra = Math.hypot(a.a[0] - a.c[0], a.a[1] - a.c[1]) + a.dr * t;
-    const rb = Math.hypot(b.a[0] - b.c[0], b.a[1] - b.c[1]) + b.dr * t;
+    const ra = Math.hypot(a.a[0] - a.c[0], a.a[1] - a.c[1]) - t;
+    const rb = Math.hypot(b.a[0] - b.c[0], b.a[1] - b.c[1]) - t;
     const dx = b.c[0] - a.c[0], dy = b.c[1] - a.c[1];
     const d = Math.hypot(dx, dy);
     if (d < EPS || d > ra + rb || d < Math.abs(ra - rb)) return [];
@@ -290,8 +290,7 @@ function trimPoint(prev: RoadEl, next: RoadEl, at: RoadPt, t: number): RoadPt {
     ];
   };
   let cands: RoadPt[];
-  if (prev.kind === 'line' && next.kind === 'line') cands = lineLine(prev, next);
-  else if (prev.kind === 'line' && next.kind === 'arc') cands = lineCircle(prev, next);
+  if (prev.kind === 'line' && next.kind === 'arc') cands = lineCircle(prev, next);
   else if (prev.kind === 'arc' && next.kind === 'line') cands = lineCircle(next, prev);
   else cands = circleCircle(prev as Extract<RoadEl, { kind: 'arc' }>, next as Extract<RoadEl, { kind: 'arc' }>);
   return cands.length > 0 ? pick(cands) : guess;
@@ -302,14 +301,14 @@ function trimPoint(prev: RoadEl, next: RoadEl, at: RoadPt, t: number): RoadPt {
 function ringPoints(ring: RoadEl[], junctions: Junction[], t: number): RoadPt[] {
   const n = ring.length;
   // First and last emitted point of each junction: an arc between two junctions samples its
-  // interior between them.
-  const joins: RoadPt[][] = [];
+  // interior between them. A trimmed junction is one point, a bridged one a list of them.
+  const joins: (RoadPt | RoadPt[])[] = [];
   for (let i = 0; i < n; i++) {
     const prev = ring[(i + n - 1) % n]!;
     const cur = ring[i]!;
     const j = junctions[i]!;
     if (j.kind === 'point') {
-      joins.push([trimPoint(prev, cur, j.at, t)]);
+      joins.push(trimPoint(prev, cur, j.at, t));
       continue;
     }
     const pa = offsetEndpoint(prev, j.at, t);
@@ -326,14 +325,17 @@ function ringPoints(ring: RoadEl[], junctions: Junction[], t: number): RoadPt[] 
     }
     joins.push(pts);
   }
+  const bridged = (join: RoadPt | RoadPt[]): join is RoadPt[] => typeof join[0] !== 'number';
   const out: RoadPt[] = [];
   for (let i = 0; i < n; i++) {
-    out.push(...joins[i]!);
+    const join = joins[i]!;
+    if (bridged(join)) out.push(...join); else out.push(join);
     const el = ring[i]!;
     if (el.kind !== 'arc') continue;
-    const start = joins[i]![joins[i]!.length - 1]!;
-    const end = joins[(i + 1) % n]![0]!;
-    const R = Math.hypot(el.a[0] - el.c[0], el.a[1] - el.c[1]) + el.dr * t;
+    const after = joins[(i + 1) % n]!;
+    const start = bridged(join) ? join[join.length - 1]! : join;
+    const end = bridged(after) ? after[0]! : after;
+    const R = Math.hypot(el.a[0] - el.c[0], el.a[1] - el.c[1]) - t;
     const s = sweepOf(el);
     const a0 = Math.atan2(start[1] - el.c[1], start[0] - el.c[0]);
     let span = (Math.atan2(end[1] - el.c[1], end[0] - el.c[0]) - a0) * s;
@@ -347,19 +349,18 @@ function ringPoints(ring: RoadEl[], junctions: Junction[], t: number): RoadPt[] 
 }
 
 /**
- * How far a change can reach into road geometry, in cells. A tile's pieces read its immediate
- * neighbourhood — its own cut states and the neighbours it joins — so
- * two cells is already one more than any read; a region whose every cell is further away than this
- * from every changed cell is the region a full rebuild would produce again.
+ * How far a change can reach into road geometry, in cells. A tile's piece reads its immediate
+ * neighbourhood — its own cut state and the neighbours it joins — so two cells is already one more
+ * than any read; a region whose every cell is further away than this from every changed cell is the
+ * region a full rebuild would produce again.
  */
 const REGION_REACH = 2;
 
 /**
  * `buildRoadRegions`, incrementally. `prev` is a previous build over the same map and `dirty` the
  * flat indices (`y * width + x`) of every cell whose road tile was added, removed or edited since;
- * regions standing beyond `REGION_REACH` of every dirty cell, and sharing no cell with a region that
- * is not, are handed back as-is — rings, signature and all — and only the remaining tiles are
- * re-derived. Paving one road on a map that
+ * regions standing beyond `REGION_REACH` of every dirty cell are handed back as-is — rings,
+ * signature and all — and only the remaining tiles are re-derived. Paving one road on a map that
  * already carries thousands re-derives one surface instead of every surface on the map.
  *
  * A caller that cannot name what changed passes null for either and gets the full build.
@@ -386,27 +387,7 @@ export function updateRoadRegions(
       }
     }
   }
-  // Index the previous regions by cell so the dirty neighbourhood can find what to rebuild.
-  const byCell = new Map<number, RoadRegion[]>();
-  for (const region of prev) {
-    for (const c of region.cells) {
-      const i = c.y * width + c.x;
-      const list = byCell.get(i);
-      if (list) list.push(region); else byCell.set(i, [region]);
-    }
-  }
-  const rebuilt = new Set<RoadRegion>();
-  const queue = prev.filter((region) => region.cells.some((c) => reachable.has(c.y * width + c.x)));
-  for (const region of queue) rebuilt.add(region);
-  for (let region = queue.pop(); region; region = queue.pop()) {
-    for (const c of region.cells) {
-      for (const sharer of byCell.get(c.y * width + c.x)!) {
-        if (rebuilt.has(sharer)) continue;
-        rebuilt.add(sharer);
-        queue.push(sharer);
-      }
-    }
-  }
+  const rebuilt = new Set(prev.filter((region) => region.members.some((m) => reachable.has(m.position.y * width + m.position.x))));
   const kept = prev.filter((region) => !rebuilt.has(region));
   const keptMemberIds = new Set<string>();
   for (const region of kept) for (const m of region.members) keptMemberIds.add(m.id);
@@ -416,8 +397,7 @@ export function updateRoadRegions(
 
 /**
  * `regions`, each built over tiles of `all`, in the order one build over `all` hands them back:
- * materials and levels by their first piece, a surface among its like by its own first piece, pieces
- * running tile by tile through `all`.
+ * materials and levels by their first tile in `all`, a surface among its like by its own first tile.
  */
 export function roadRegionsAsBuilt(regions: readonly RoadRegion[], all: readonly PlacedObject[]): RoadRegion[] {
   const index = new Map(all.map((o, i) => [o.id, i]));
@@ -426,8 +406,7 @@ export function roadRegionsAsBuilt(regions: readonly RoadRegion[], all: readonly
   const kind = (r: RoadRegion): string => `${r.material}@${r.elevation}`;
   for (const region of regions) {
     let at = Infinity;
-    // A cut tile holds its body and at most two feeds.
-    for (const p of region.pieces) at = Math.min(at, (index.get(p.host) ?? all.length) * 4 + p.part);
+    for (const m of region.members) at = Math.min(at, index.get(m.id) ?? all.length);
     first.set(region, at);
     kindFirst.set(kind(region), Math.min(at, kindFirst.get(kind(region)) ?? Infinity));
   }
@@ -443,7 +422,7 @@ export function buildRoadRegions(all: readonly PlacedObject[], roads: RoadLookup
   // Group by surface identity first, so cancellation can never join two materials.
   const groups = new Map<string, number[]>();
   pieces.forEach((piece, i) => {
-    const gk = `${piece.material}@${piece.road.elevation}`;
+    const gk = `${piece.road.catalogId}@${piece.road.elevation}`;
     const list = groups.get(gk);
     if (list) list.push(i); else groups.set(gk, [i]);
   });
@@ -490,25 +469,17 @@ export function buildRoadRegions(all: readonly PlacedObject[], roads: RoadLookup
     for (const e of survivors) byRoot.get(uf.find(e.piece))!.els.push(e);
 
     for (const entry of byRoot.values()) {
-      const members = new Map<string, PlacedObject>();
-      const cells = new Map<string, { x: number; y: number }>();
-      for (const i of entry.pieceIdx) {
-        const piece = pieces[i]!;
-        for (const m of piece.members) members.set(m.id, m);
-        cells.set(cellKey(piece.road.position.x, piece.road.position.y), { ...piece.road.position });
-      }
-      const first = pieces[entry.pieceIdx[0]!]!;
+      const first = pieces[entry.pieceIdx[0]!]!.road;
       const regionPieces = entry.pieceIdx.map((i): RoadRegionPiece => {
-        const { road, part, shape } = pieces[i]!;
+        const { road, shape } = pieces[i]!;
         const { x, y } = road.position;
-        return { x, y, key: `${road.id}:${x},${y}:${shape}`, host: road.id, part };
+        return { x, y, key: `${road.id}:${x},${y}:${shape}` };
       });
-      const signature = `${first.material}@${first.road.elevation}|${regionPieces.map((p) => p.key).sort().join('|')}`;
+      const signature = `${first.catalogId}@${first.elevation}|${regionPieces.map((p) => p.key).sort().join('|')}`;
       regions.push({
-        material: first.material,
-        elevation: first.road.elevation,
-        members: [...members.values()],
-        cells: [...cells.values()],
+        material: first.catalogId,
+        elevation: first.elevation,
+        members: entry.pieceIdx.map((i) => pieces[i]!.road),
         signature,
         pieces: regionPieces,
         rings: stitchRings(entry.els).map((ring) => {

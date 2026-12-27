@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { clampBeadPlacement, type BeadDesign, type BeadSize } from '../../../../core/model/bead-design';
 import type { BeadMapPhoto } from '../../../../editor/session/bead-art';
 import type { MacroCoord } from '../../../../core/model/types';
-import { clientPoint } from '../../../../platform/device/viewport-space';
+import { clientPoint } from '../../../../platform/device/viewport/viewport-space';
 import { visualRect } from '../../../design/visual-rect';
 import { paintBeadChart } from '../../../../view/shared/bead-chart';
 import { ActionButton } from '../../../primitives/controls/ActionButton';

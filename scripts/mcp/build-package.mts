@@ -101,6 +101,10 @@ The code is new each time the program starts, and nothing connects until you pre
 - The program listens on 127.0.0.1 and accepts pairing from ${MCP_SITE_ORIGIN}.
 - Chrome asks whether the site may reach your local network: allow it. Safari does not let a page on a website reach a program on the same computer, so use another browser.
 
+## Moving files between the tab and your agent
+
+Four tools move files: \`export_map\` gets the open map as the same map file your own Export in Save and share writes, with its title and description, and \`export_blueprints\` gets blueprints as the blueprint file Export writes, each only after you accept the export notice in the tab; \`import_map\` stores a map file in the browser's map library as a new map, beside the map you have open, and \`import_blueprints\` adds the blueprints of a file to the library. A file passes as text in the call. To let your agent name files on disk instead, start the program with \`--live --dir <folder>\`: it then reads and writes files inside that folder alone, and writes only new files.
+
 ## Map files without a browser
 
 Map file editing runs from the fork's source code at ${MCP_REPOSITORY_URL}.

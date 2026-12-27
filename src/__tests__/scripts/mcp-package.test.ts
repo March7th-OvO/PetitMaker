@@ -57,9 +57,10 @@ describe('the npm package of the local program', () => {
     // When the suite is started by npm, run its JS entry directly so Windows needs no shell wrapper.
     const cli = process.env.npm_execpath;
     const args = ['pack', '--pack-destination', work, '--silent'];
-    const packed = execFileSync(cli ? process.execPath : 'npm', cli ? [cli, ...args] : args, { cwd: built, encoding: 'utf8' });
-    tarball = join(work, packed.trim().split('\n').pop()!);
-    execFileSync('tar', ['-xzf', tarball, '-C', work]);
+    const packed = execFileSync(cli ? process.execPath : 'npm', cli ? [cli, ...args] : args, { cwd: built, encoding: 'utf8' }).trim().split(/\r?\n/).pop()!;
+    tarball = join(work, packed);
+    // A bare file name: GNU tar reads a drive letter's colon as a remote host.
+    execFileSync('tar', ['-xzf', packed], { cwd: work });
     renameSync(join(work, 'package'), unpacked);
     manifest = JSON.parse(readFileSync(join(unpacked, 'package.json'), 'utf8')) as typeof manifest;
     program = join(unpacked, manifest.bin[PROGRAM_BIN]!);
@@ -131,11 +132,12 @@ describe('the npm package of the local program', () => {
       const offer = pageOffer();
       type Listed = { name: string; description: string; inputSchema: unknown; annotations?: { readOnlyHint?: boolean } };
       const listed = (await send('tools/list')).result!.tools as Listed[];
-      expect(listed.map((tool) => tool.name)).toEqual([CONNECT_TOOL, ...offer.tools.map((tool) => tool.name)]);
+      const files = ['export_map', 'import_map', 'export_share_image', 'import_share_image', 'export_blueprints', 'import_blueprints'];
+      expect(listed.map((tool) => tool.name)).toEqual([CONNECT_TOOL, ...files, ...offer.tools.map((tool) => tool.name)]);
       const asOffered = ({ name, description, inputSchema, annotations }: Listed) => (
         { name, description, parameters: inputSchema, readOnly: annotations?.readOnlyHint === true }
       );
-      expect(listed.slice(1).map(asOffered)).toEqual(JSON.parse(JSON.stringify(offer.tools)));
+      expect(listed.slice(1 + files.length).map(asOffered)).toEqual(JSON.parse(JSON.stringify(offer.tools)));
       const readings = (await send('resources/list')).result!.resources as { uri: string; name: string; description: string }[];
       const byName = ({ uri, name, description }: { uri: string; name: string; description: string }) => ({ uri, name, description });
       expect(readings.map(byName)).toEqual(offer.resources.map(byName));
