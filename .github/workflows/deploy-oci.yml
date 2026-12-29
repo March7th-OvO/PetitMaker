@@ -67,8 +67,13 @@ jobs:
           set -euo pipefail
 
           SITE_ROOT="/var/www/petitmaker"
-          RELEASE="${GITHUB_SHA:0:12}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          TIMESTAMP="$(TZ='Asia/Shanghai' date +%Y%m%d-%H%M%S)"
+          RELEASE="PetitMaker-${TIMESTAMP}"
           TARGET="$SITE_ROOT/releases/$RELEASE"
+          if [ -e "$TARGET" ]; then
+            RELEASE="PetitMaker-${TIMESTAMP}-${GITHUB_RUN_ID}"
+            TARGET="$SITE_ROOT/releases/$RELEASE"
+          fi
           NEXT_LINK="$SITE_ROOT/.current-$RELEASE"
 
           test -s dist/index.html
@@ -85,6 +90,24 @@ jobs:
 
           ln -s "releases/$RELEASE" "$NEXT_LINK"
           mv -Tf "$NEXT_LINK" "$SITE_ROOT/current"
+
+          # Keep only the 5 newest successful releases (never delete current)
+          CURRENT_TARGET="$(readlink -f "$SITE_ROOT/current")"
+          mapfile -t RELEASES < <(ls -1dt "$SITE_ROOT/releases"/*/ 2>/dev/null || true)
+          KEPT=0
+          for dir in "${RELEASES[@]}"; do
+            dir="${dir%/}"
+            if [ "$(readlink -f "$dir")" = "$CURRENT_TARGET" ]; then
+              KEPT=$((KEPT + 1))
+              continue
+            fi
+            if [ "$KEPT" -lt 5 ]; then
+              KEPT=$((KEPT + 1))
+            else
+              rm -rf "$dir"
+              echo "Removed old release: $(basename "$dir")"
+            fi
+          done
 
           echo "Deployed successfully: $RELEASE"
 
