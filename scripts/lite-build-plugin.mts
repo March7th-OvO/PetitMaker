@@ -1,9 +1,10 @@
-import { readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { join, relative, sep } from 'node:path';
 import { constants as zlib, zstdCompressSync } from 'node:zlib';
 import type { Plugin } from 'vite';
 import sharp, { type AvifOptions, type WebpOptions } from 'sharp';
+import { buildCacheRoot } from './build-cache.mts';
 import { liteCsp } from '../security/lite-policy.ts';
 import type { LiteHost, LiteHostId } from '../src/platform/build/lite-hosts.ts';
 import { REMOTE_FILE, REMOTE_FOLDER } from './lite-validation.mts';
@@ -151,13 +152,44 @@ export async function catalogAtlases(
 ): Promise<{ sheets: { webp: Buffer; avif?: Buffer; w: number; h: number }[]; frames: Record<string, IconPlace> }> {
   const folder = join(import.meta.dirname, '..', 'src', 'assets', 'icons', 'catalog');
   const cellsOf = catalogIcons();
-  const icons = await Promise.all(readdirSync(folder).filter((f) => f.endsWith('.png')).sort().map(async (file) => {
+  const files = readdirSync(folder).filter((f) => f.endsWith('.png')).sort();
+  const sources = files.map((file) => ({ file, bytes: readFileSync(join(folder, file)) }));
+
+  const cacheRoot = buildCacheRoot();
+  let cacheDir: string | null = null;
+  if (cacheRoot) {
+    const hash = createHash('sha256');
+    hash.update('v1\0').update(JSON.stringify(packing)).update('\0');
+    for (const { file, bytes } of sources) {
+      const name = file.slice(0, -'.png'.length);
+      const known = cellsOf.get(name);
+      hash.update(file).update('\0').update(String(known?.cells ?? 1)).update('\0').update(known?.category ?? '').update('\0').update(bytes).update('\0');
+    }
+    cacheDir = join(cacheRoot, 'catalog-atlases', hash.digest('hex'));
+    try {
+      const meta = JSON.parse(readFileSync(join(cacheDir, 'meta.json'), 'utf8')) as {
+        frames: Record<string, IconPlace>;
+        sheets: { w: number; h: number; hasAvif: boolean }[];
+      };
+      const sheets = meta.sheets.map((s, i) => ({
+        webp: readFileSync(join(cacheDir!, `sheet-${i}.webp`)),
+        ...(s.hasAvif ? { avif: readFileSync(join(cacheDir!, `sheet-${i}.avif`)) } : {}),
+        w: s.w,
+        h: s.h,
+      }));
+      return { sheets, frames: meta.frames };
+    } catch {
+      // Cache miss or unreadable entry; fall through and rebuild.
+    }
+  }
+
+  const icons = await Promise.all(sources.map(async ({ file, bytes }) => {
     const name = file.slice(0, -'.png'.length);
     const known = cellsOf.get(name);
     const cells = known?.cells ?? 1;
     const perCell = packing.pxPerCell;
     const side = perCell ? Math.min(packing.sheetPx, Math.ceil(cells * (cells > 1 ? perCell.multi : perCell.single))) : packing.sheetPx;
-    const { data, info } = await sharp(readFileSync(join(folder, file)))
+    const { data, info } = await sharp(bytes)
       .resize({ width: side, height: side, fit: 'inside', withoutEnlargement: true }).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
     return { name, group: known?.category ?? '', w: info.width, h: info.height, data };
   }));
@@ -177,6 +209,25 @@ export async function catalogAtlases(
   }));
   const frames: Record<string, IconPlace> = {};
   for (const icon of [...icons].sort((a, b) => byText(a.name, b.name))) frames[icon.name] = places.get(icon.name)!;
+
+  if (cacheDir) {
+    const tmpDir = `${cacheDir}.${process.pid}.tmp`;
+    try {
+      mkdirSync(tmpDir, { recursive: true });
+      encoded.forEach((s, i) => {
+        writeFileSync(join(tmpDir, `sheet-${i}.webp`), s.webp);
+        if (s.avif) writeFileSync(join(tmpDir, `sheet-${i}.avif`), s.avif);
+      });
+      writeFileSync(join(tmpDir, 'meta.json'), JSON.stringify({
+        frames,
+        sheets: encoded.map((s) => ({ w: s.w, h: s.h, hasAvif: Boolean(s.avif) })),
+      }));
+      renameSync(tmpDir, cacheDir);
+    } catch {
+      try { rmSync(tmpDir, { recursive: true, force: true }); } catch { /* ignore */ }
+    }
+  }
+
   return { sheets: encoded, frames };
 }
 

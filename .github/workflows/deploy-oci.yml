@@ -13,6 +13,10 @@ concurrency:
   group: petitmaker-oci-production
   cancel-in-progress: false
 
+env:
+  CACHE_ROOT: /home/ubuntu/.cache/petitmaker-oci
+  PETIT_BUILD_CACHE_DIR: /home/ubuntu/.cache/petitmaker-oci/build-assets
+
 jobs:
   deploy:
     if: github.repository == 'March7th-OvO/PetitMaker' && github.ref == 'refs/heads/main'
@@ -31,8 +35,28 @@ jobs:
           node-version-file: .node-version
           package-manager-cache: false
 
-      - name: Install dependencies
-        run: npm ci --ignore-scripts --prefer-offline
+      - name: Install dependencies (cached)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$CACHE_ROOT"
+
+          LOCK_HASH="$(sha256sum package-lock.json | awk '{print $1}')"
+          SAVED_HASH="$(cat "$CACHE_ROOT/node_modules.sha256" 2>/dev/null || true)"
+
+          if [ -d "$CACHE_ROOT/node_modules" ] && [ "$LOCK_HASH" = "$SAVED_HASH" ]; then
+            mv "$CACHE_ROOT/node_modules" ./node_modules
+            echo "Restored cached node_modules ($LOCK_HASH)"
+          else
+            rm -rf "$CACHE_ROOT/node_modules" ./node_modules
+            npm ci --ignore-scripts --prefer-offline
+            printf '%s\n' "$LOCK_HASH" > "$CACHE_ROOT/node_modules.sha256"
+          fi
+
+          if [ -d "$CACHE_ROOT/tsbuild" ]; then
+            rm -rf ./.tsbuild
+            mv "$CACHE_ROOT/tsbuild" ./.tsbuild
+          fi
 
       - name: Build site
         run: npm run build
@@ -63,3 +87,18 @@ jobs:
           mv -Tf "$NEXT_LINK" "$SITE_ROOT/current"
 
           echo "Deployed successfully: $RELEASE"
+
+      - name: Save persistent caches
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$CACHE_ROOT"
+          if [ -d ./node_modules ]; then
+            rm -rf "$CACHE_ROOT/node_modules"
+            mv ./node_modules "$CACHE_ROOT/node_modules"
+          fi
+          if [ -d ./.tsbuild ]; then
+            rm -rf "$CACHE_ROOT/tsbuild"
+            mv ./.tsbuild "$CACHE_ROOT/tsbuild"
+          fi

@@ -10,6 +10,7 @@ import { readFileSync } from 'node:fs';
 import { basename } from 'node:path';
 import { gzipSync, constants as zlib } from 'node:zlib';
 import type { Plugin } from 'vite';
+import { buildCacheRoot, hashParts, readCachedBuffer, writeCachedBuffer } from './build-cache.mts';
 
 const SUFFIX = '?gzip';
 
@@ -31,7 +32,13 @@ export function gzipAssetPlugin(): Plugin {
     load(id) {
       if (!build || !id.endsWith(SUFFIX)) return null;
       const file = id.slice(0, -SUFFIX.length);
-      const source = gzipSync(readFileSync(file), { level: zlib.Z_BEST_COMPRESSION });
+      const raw = readFileSync(file);
+      const cacheKey = buildCacheRoot() ? hashParts(['v1', raw]) : null;
+      let source: Buffer | null = cacheKey ? readCachedBuffer('gzip-asset', cacheKey) : null;
+      if (!source) {
+        source = gzipSync(raw, { level: zlib.Z_BEST_COMPRESSION });
+        if (cacheKey) writeCachedBuffer('gzip-asset', cacheKey, source);
+      }
       return `export default import.meta.ROLLUP_FILE_URL_${this.emitFile({ type: 'asset', name: `${basename(file)}.gzip`, source })};`;
     },
   };

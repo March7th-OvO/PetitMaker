@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { basename, resolve } from 'node:path';
 import sharp from 'sharp';
 import type { Plugin, ResolvedConfig } from 'vite';
+import { buildCacheRoot, hashParts, readCachedBuffer, writeCachedBuffer } from './build-cache.mts';
 
 /** Keep dimensions, color profiles and every RGBA value, including invisible RGB. */
 export async function losslessArtwork(source: Uint8Array): Promise<Uint8Array | null> {
@@ -42,10 +43,17 @@ export function artworkBuildPlugin(): Plugin {
       const limit = config.build.assetsInlineLimit;
       if (typeof limit === 'function' ? limit(file, source) : source.length < limit) return null;
       let optimized: Uint8Array | null = null;
-      // Bound native encoder memory independently of the bundler's module concurrency.
-      const work = pending.then(async () => { optimized = await losslessArtwork(source); });
-      pending = work.catch(() => {});
-      await work;
+      const cacheKey = buildCacheRoot() ? hashParts(['v1', source]) : null;
+      const cached = cacheKey ? readCachedBuffer('lossless-artwork', cacheKey) : null;
+      if (cached !== null) {
+        optimized = cached.length > 0 ? cached : null;
+      } else {
+        // Bound native encoder memory independently of the bundler's module concurrency.
+        const work = pending.then(async () => { optimized = await losslessArtwork(source); });
+        pending = work.catch(() => {});
+        await work;
+        if (cacheKey) writeCachedBuffer('lossless-artwork', cacheKey, optimized ?? new Uint8Array(0));
+      }
       if (!optimized) return null;
       const webp = this.emitFile({ type: 'asset', name: basename(file, '.png') + '.webp', source: optimized });
       assets.add(webp);
